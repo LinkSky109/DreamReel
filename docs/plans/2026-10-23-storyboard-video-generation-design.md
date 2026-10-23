@@ -933,6 +933,23 @@ web/src/features/novel/storyboard/
 
 复用现有 `dr-card / dr-btn / dr-chip / dr-input / Modal / AuthImage / AuthVideo`，不引入第二套设计系统。
 
+### 5.8.1 首帧生成方式选择位置
+
+首帧生成方式放在**分镜工作台顶栏**，与「视频后端」并列：
+
+```
+[校验并修复] [解析本集参考图] [编译提示词] [新增镜头]
+[视频后端 ▼] [首帧生成 ▼] [生成缺失首帧] [生成缺失分镜]
+```
+
+- 下拉选项来自 `GET /api/video/keyframe-backends`，只显示 `configured=true` 的：
+  - `ARK Seedream/SeedEdit（云端多参考）`
+  - `ComfyUI SDXL + IPAdapter（本地/内网）`
+  - `参考图直出（不生成）`
+- 选择写入集级 `episode.keyframeProvider`；镜头检查器「生成」Tab 也有单镜「生成首帧」按钮。
+- 首帧生成成功后写回 `shot.keyframeUrl/keyframeProvider/keyframePrompt/keyframeAt`，胶片式视频生成优先使用它。
+- 未生成首帧时，film-service 会拒绝生成并提示先生成首帧。
+
 ### 5.9 两阶段生成的前端呈现
 
 如果使用 8189 film service，前端要显式呈现两阶段，而不是一个"生成"按钮：
