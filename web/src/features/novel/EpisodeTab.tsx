@@ -382,7 +382,10 @@ export function EpisodeTab({ novel, onChanged }: { novel: NovelDetail; onChanged
                   >
                     {episodeBusy && busy?.label ? busy.label : episode.screenplay ? t('重生成剧本', 'Regenerate script') : t('生成剧本', 'Generate script')}
                   </button>
-                  <Link className="dr-btn" to={`/novel/${novel.id}/shots/${episode.id}`}>
+                  <Link
+                    className="dr-btn"
+                    to={`/novel/${novel.id}/episodes/${episode.id}/storyboard`}
+                  >
                     {t('分镜', 'Shots')}
                     {episode.screenplay?.shots?.length ? `（${episode.screenplay.shots.length}）` : ''}
                   </Link>
@@ -464,8 +467,8 @@ export function EpisodeTab({ novel, onChanged }: { novel: NovelDetail; onChanged
 
       <p className="dr-novel-note dr-episode-hint">
         {t(
-          '「分镜」会打开旧版制作台的分镜详情，可管理参考图、外部回传视频与本集角色形象。',
-          'Shots opens the legacy workspace for reference images, imported videos and episode character states.'
+          '「分镜」会打开分镜工作台，可编辑镜头、校验质量、配置本集参考图并逐镜生成。',
+          'Shots opens the storyboard workspace for editing, quality checks, episode references and per-shot generation.'
         )}
       </p>
     </>

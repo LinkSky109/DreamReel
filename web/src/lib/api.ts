@@ -283,24 +283,51 @@ export const api = {
     projectId?: string
   }) => request<ProjectScript>('/script/generate', { method: 'POST', body }),
   updateShot: (
-    projectId: string,
-    shotId: string,
-    data: { description?: string; duration?: number; dialogue?: string; narration?: string }
-  ) =>
-    request<{ success: boolean }>(`/video/shots/${shotId}`, {
+    ...args:
+      | [
+          projectId: string,
+          shotId: string,
+          data: { description?: string; duration?: number; dialogue?: string; narration?: string },
+        ]
+      | [novelId: string, episodeId: string, shotId: string, body: Record<string, unknown>]
+  ) => {
+    if (args.length === 4) {
+      // TODO(api): Novel storyboard endpoint; project shot editing keeps its legacy route below.
+      const [novelId, episodeId, shotId, body] = args
+      return requestData<Record<string, unknown>>(
+        `/novels/${novelId}/episodes/${episodeId}/shots/${shotId}`,
+        { method: 'PATCH', body }
+      )
+    }
+    const [projectId, shotId, data] = args
+    return request<{ success: boolean }>(`/video/shots/${shotId}`, {
       method: 'PUT',
       body: { projectId, ...data },
-    }),
+    })
+  },
   lockShot: (projectId: string, shotId: string, locked: boolean) =>
     request<{ success: boolean }>(`/video/shots/${shotId}/lock`, {
       method: 'PUT',
       body: { projectId, locked },
     }),
-  switchShotVersion: (projectId: string, shotId: string, versionIndex: number) =>
-    request<{ success: boolean }>(`/video/shots/${shotId}/version/${versionIndex}`, {
+  switchShotVersion: (
+    ...args:
+      | [projectId: string, shotId: string, versionIndex: number]
+      | [novelId: string, episodeId: string, shotId: string, versionIndex: number]
+  ) => {
+    if (args.length === 4) {
+      const [novelId, episodeId, shotId, versionIndex] = args
+      return requestData<Record<string, unknown>>(
+        `/novels/${novelId}/episodes/${episodeId}/shots/${shotId}/version`,
+        { method: 'PUT', body: { versionIndex } }
+      )
+    }
+    const [projectId, shotId, versionIndex] = args
+    return request<{ success: boolean }>(`/video/shots/${shotId}/version/${versionIndex}`, {
       method: 'POST',
       body: { projectId },
-    }),
+    })
+  },
   generateVideo: (body: {
     projectId: string
     shotId: string
@@ -638,10 +665,126 @@ export const api = {
     requestData<unknown>('/cloud-drive/quark/logout', { method: 'POST', body: {} }),
   listEpisodeShots: (id: string, eid: string) =>
     requestData<NovelShot[]>(`/novels/${id}/episodes/${eid}/shots`),
-  setEpisodeShotRefs: (id: string, eid: string, index: number, referenceImages: string[]) =>
+  // TODO(api): Phase 4 storyboard endpoints are contract-first and may be unavailable on older backends.
+  addShot: (id: string, eid: string, body: Record<string, unknown> = {}) =>
+    requestData<Record<string, unknown>>(`/novels/${id}/episodes/${eid}/shots`, {
+      method: 'POST',
+      body,
+    }),
+  deleteShot: (id: string, eid: string, shotId: string) =>
+    requestData<{ deleted: boolean }>(`/novels/${id}/episodes/${eid}/shots/${shotId}`, {
+      method: 'DELETE',
+    }),
+  reorderShots: (id: string, eid: string, shotIds: string[]) =>
+    requestData<{ shotIds: string[] }>(`/novels/${id}/episodes/${eid}/shots/order`, {
+      method: 'PUT',
+      body: { shotIds },
+    }),
+  splitShot: (id: string, eid: string, shotId: string, atSeconds?: number) =>
+    requestData<Record<string, unknown>>(`/novels/${id}/episodes/${eid}/shots/${shotId}/split`, {
+      method: 'POST',
+      body: atSeconds === undefined ? {} : { atSeconds },
+    }),
+  mergeShot: (id: string, eid: string, shotId: string, withShotId: string) =>
+    requestData<Record<string, unknown>>(`/novels/${id}/episodes/${eid}/shots/${shotId}/merge`, {
+      method: 'POST',
+      body: { withShotId },
+    }),
+  updateShotPrompts: (
+    id: string,
+    eid: string,
+    shotId: string,
+    body: Partial<{
+      seedance25: string
+      seedance20: string
+      motion: string
+      keyframe: string
+      negative: string
+      source: 'auto' | 'manual'
+    }>
+  ) =>
+    requestData<Record<string, unknown>>(`/novels/${id}/episodes/${eid}/shots/${shotId}/prompts`, {
+      method: 'PUT',
+      body,
+    }),
+  compileShotPrompts: (id: string, eid: string, body: { shotIds?: string[]; force?: boolean } = {}) =>
+    requestData<{ compiled: number; shots?: Record<string, unknown>[] }>(
+      `/novels/${id}/episodes/${eid}/shots/compile-prompts`,
+      { method: 'POST', body }
+    ),
+  resolveShotRefs: (
+    id: string,
+    eid: string,
+    body: { shotIds?: string[]; fallback?: boolean } = {}
+  ) =>
+    requestData<{
+      touched: number
+      added: number
+      missing: { shotId?: string; names: string[] }[]
+    }>(`/novels/${id}/episodes/${eid}/shots/resolve-refs`, { method: 'POST', body }),
+  validateShots: (id: string, eid: string, body: { repair?: boolean } = {}) =>
+    requestData<{
+      valid: boolean
+      shotCount?: number
+      durationOk?: boolean
+      repaired?: boolean
+      issues?: Record<string, unknown>[]
+    }>(`/novels/${id}/episodes/${eid}/shots/validate`, { method: 'POST', body }),
+  generateShot: (
+    id: string,
+    eid: string,
+    shotId: string,
+    body: {
+      backend?: string
+      model?: string
+      aspectRatio?: string
+      resolution?: string
+      usePrevFrame?: boolean
+      idempotencyKey?: string
+    } = {}
+  ) =>
+    requestData<{ jobId?: string; shotId?: string; status?: string }>(
+      `/novels/${id}/episodes/${eid}/shots/${shotId}/generate`,
+      { method: 'POST', body }
+    ),
+  generateShotBatch: (
+    id: string,
+    eid: string,
+    body: {
+      backend?: string
+      shotIds?: string[]
+      onlyMissing?: boolean
+      concurrency?: number
+    } = {}
+  ) =>
+    requestData<{ jobId?: string; queued?: number; shotIds?: string[] }>(
+      `/novels/${id}/episodes/${eid}/shots/generate-batch`,
+      { method: 'POST', body }
+    ),
+  listShotVersions: (id: string, eid: string, shotId: string) =>
+    requestData<{ versions: Record<string, unknown>[] }>(
+      `/novels/${id}/episodes/${eid}/shots/${shotId}/versions`
+    ),
+  getVideoBackends: () => requestData<Record<string, unknown>[]>('/video/backends'),
+  setEpisodeVideoBackend: (
+    id: string,
+    eid: string,
+    body: { backend: string; model?: string; fallback?: string[] }
+  ) =>
+    requestData<Record<string, unknown>>(`/novels/${id}/episodes/${eid}/video-backend`, {
+      method: 'PUT',
+      body,
+    }),
+  setEpisodeShotRefs: (
+    id: string,
+    eid: string,
+    index: number,
+    referenceImages: string[],
+    references?: Record<string, unknown>[]
+  ) =>
     requestData<NovelShot>(`/novels/${id}/episodes/${eid}/shots/${index}/refs`, {
       method: 'PUT',
-      body: { referenceImages },
+      body: references ? { referenceImages, references } : { referenceImages },
     }),
   autoRefsEpisodeShots: (id: string, eid: string) =>
     requestData<{ shotsTouched: number; refsAdded: number }>(
