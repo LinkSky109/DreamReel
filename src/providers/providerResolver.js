@@ -27,6 +27,12 @@ export function isProviderConfigured(stage, providerName) {
         return !!config.video.pikaApiKey
       case 'seedance':
         return !!config.video.seedanceApiKey
+      case 'seedance-remote':
+        // 远程网关：baseUrl + token（网关持有 ARK key）
+        return !!config.video.seedanceRemoteUrl && !!config.video.seedanceRemoteToken
+      case 'film-service':
+        // 8189 成片服务：配了 url 即可用（token 缺省时服务端会 401，调用时如实报错）
+        return !!config.filmService?.url
       case 'minimax':
         return !!config.video.minimaxApiKey && !!config.video.minimaxGroupId
       case 'wan':
@@ -197,6 +203,18 @@ export function buildMergedConfig(stage, providerName, prefConfig = {}, model = 
       merged.apiKey = config.llm.litellmApiKey
       merged.baseUrl = config.llm.litellmBaseUrl
       if (!model) merged.model = config.llm.litellmModel
+    }
+  }
+  if (stage === 'video') {
+    if (providerName === 'seedance-remote') {
+      // 复用 SeedanceVideoProvider：换成远程网关的 baseUrl / token / model
+      merged.seedanceApiKey = config.video.seedanceRemoteToken || merged.seedanceApiKey
+      merged.seedanceBaseUrl = config.video.seedanceRemoteUrl || merged.seedanceBaseUrl
+      // 双写 seedanceModel：构造函数优先读 seedanceModel，只有 merged.model 会被直连模型覆盖
+      merged.seedanceModel = model || config.video.seedanceRemoteModel || merged.seedanceModel
+      merged.model = merged.seedanceModel
+    } else if (providerName === 'film-service') {
+      merged.filmService = { ...config.filmService, ...(merged.filmService || {}) }
     }
   }
   if (model) {

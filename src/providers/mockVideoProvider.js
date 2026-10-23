@@ -27,6 +27,28 @@ export class MockVideoProvider extends BaseVideoProvider {
     return true
   }
 
+  /**
+   * 统一后端能力元数据（Phase 5）。Mock 只用于本地联调，不消费参考图/负面词。
+   */
+  capabilities() {
+    return {
+      kind: 'single-shot',
+      referenceImages: 0,
+      negativePrompt: false,
+      aspectRatios: ['16:9', '9:16', '1:1'],
+      duration: { min: 1, max: 60 },
+      frameRule: 'any',
+      maxShotsPerJob: 1,
+      audio: false,
+      output: 'clip',
+      async: true,
+    }
+  }
+
+  isConfigured() {
+    return true
+  }
+
   async generateVideo(params) {
     const taskId = `mock_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
     const outputPath = path.join(VIDEOS_DIR, `${taskId}.mp4`)
