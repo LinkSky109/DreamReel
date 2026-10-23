@@ -2,17 +2,17 @@
 
 > **唯一实时状态**。任务开始/结束/阻塞时必须更新本文件；历史只追加到 `JOURNAL.md`。
 > 计划：`docs/plans/2026-10-22-remediation-plan.md`；规范：`docs/handoff/README.md`。
-> 本文件最后更新：**2026-10-23 12:00 (+08:00)** ／ 更新人：**lead**
+> 本文件最后更新：**2026-10-23 23:30 (+08:00)** ／ 更新人：**lead**
 
 ## 1. 当前阶段
 
 | 项 | 值 |
 |---|---|
-| 阶段 | **整改结束：R0–R3 全部收口；main 已推送并过发布门禁** |
-| 轮次 | R0–R3 完成，进入维护 |
-| 目标 | 无进行中目标；按 backlog 增量改进 |
-| 阻塞 | 无发布阻塞；后续见 `docs/delivery/2026-10-23-remediation-closeout.md` §6 |
-| 下一步 | 维护：覆盖率 80%、WAL PITR、type-aware ESLint、T1B.6、运营初始化 |
+| 阶段 | **R4 分镜 v2 + 视频后端抽象已合入 main；进入联调/补全** |
+| 轮次 | R0–R3 完成；R4 第一批完成 |
+| 目标 | 分镜工作台闭环：编辑 → 参考图 → 提示词 → 逐镜生成 → 成片 |
+| 阻塞 | 关键帧生成、持久化逐镜队列、ARK/8189 真机联调尚未完成 |
+| 下一步 | 关键帧生成 + 逐镜 job 持久化 + ARK/8189 联调 + 回填 apply |
 
 ## 2. 事实基线
 
@@ -20,11 +20,11 @@
 |---|---|
 | 仓库 | `/Users/link/myApp/DreamReel` |
 | 当前分支 | `main`（已推送 `origin/main`） |
-| HEAD | 以 `git log --oneline -1` 为准（整改收口：`74ff3af`） |
+| HEAD | 以 `git log --oneline -1` 为准（R4 合并：`3ad7194`→`c6de864`→`d9d1310`→`c03d79d`） |
 | main | 与 origin/main 同步；R2 tag `r2-cutover` 已推送 |
 | PostgreSQL | 迁移 `001`–`015` 已应用；新增 `video_jobs`；pending 0 |
 | 小说数据 | 1 部《殖装》/1206 章/33 季/8496 集；角色 559/实体 725/资产 1621 |
-| 测试基线 | 后端 **946**（944 pass / 2 skip）、前端 **162**；覆盖率门槛生效；E2E 1 passed；smoke 通过 |
+| 测试基线 | 后端 **1050**（1048 pass / 2 skip）、前端 **169**；覆盖 51.13/47.08/37.42/52.39；E2E/smoke 仍以最近记录为准 |
 | 运行时 | 小说域 PG-only；`db.json` 仅非小说集合；无 JSON 导出快照、无 outbox |
 | 恢复 | `pg_dump`/PITR 为唯一数据回滚；归档 JSON 仅离线应急 |
 
@@ -67,6 +67,21 @@
 | R2-T2.5 | 全量门禁 + 交付报告 + tag | done | gate full + E2E 通过；`r2-cutover` 已推送 |
 | R2-T2.6 | 收敛双构建链 | done | `build`→public；`build:web`→web/dist；产物守卫/CI |
 | R2-T2.7 | 已知边界收尾（outbox/JSON 导出/死代码） | done | outbox/worker/store/表与 JSON 导出已删 |
+
+
+### R4 分镜 v2 与视频后端
+
+| ID | 任务 | 状态 | 证据 |
+|---|---|---|---|
+| R4-T4.1 | 分镜 v2 契约/数据模型/回填脚本 | done | `src/contracts/novels.js`、`web/src/domain/types.ts`、`tests/novelStoryboardContracts.test.js` 27 passed |
+| R4-T4.2 | 提示词编译/参考图解析/8–15 镜校验 | done | `shotPromptCompiler.js`、`shotReferenceResolver.js`、`shotValidator.js`；36 单测 |
+| R4-T4.3 | 视频后端抽象/Seedance base64/8189 film service | done | `videoBackend.js`、`filmServiceProvider.js`、`seedanceVideoProvider.js`；41 单测 |
+| R4-T4.4 | 分镜工作台前端 | done | `web/src/features/novel/storyboard/*`；169 前端测试 |
+| R4-T4.5 | 分镜编辑/生成路由接入 | done | `src/services/novelShotService.js`、`src/routes/novels.js`、`src/routes/video.js`；`check:api` 死链 0 |
+| R4-T4.6 | 关键帧生成（角色/场景合成） | pending | 依赖 ARK Seedream/本地 SDXL+IPAdapter |
+| R4-T4.7 | 逐镜 job 持久化/恢复/取消 | pending | 当前生成是进程内异步，服务重启丢失 |
+| R4-T4.8 | ARK / 8189 真机联调 | pending | 需配置 key/token 与网络白名单 |
+| R4-T4.9 | 回填 apply + 数据验证 | pending | 先 dry-run，再对《殖装》执行 |
 
 ### R3 还债
 

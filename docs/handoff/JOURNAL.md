@@ -202,3 +202,24 @@
   - `R1-T1B.6` 媒体严格开关
   - 生产管理员角色初始化 / API Key 惰性迁移
 - 结论：整改结束，进入维护。
+
+
+## 2026-10-23 23:30 (+08:00) · lead · R4 分镜 v2 第一批合入
+
+- 动作：4 个分层 worktree 并行开发 → 评审/返工 → 分层合并 main。
+- 合并：
+  - `3ad7194 merge: 分镜 v2 契约与数据模型`
+  - `c6de864 merge: 分镜提示词、参考图与时长校验管线`
+  - `d9d1310 merge: 视频后端抽象与远程 Seedance/film service`
+  - `c03d79d merge: 分镜工作台前端`
+- 结果：
+  - `npm run check` → 后端 1050（1048 pass / 2 skip）/ 前端 169 / 死链 0，exit 0
+  - 覆盖率：statements 51.13 / branches 47.08 / functions 37.42 / lines 52.39
+  - `check:api` 后端 361 端点、前端死链 0
+  - 新增 `src/services/novelShotService.js` 与 17 个分镜/视频路由
+- 未完成/风险：
+  - 关键帧生成（角色阶段图 → 每镜首帧）尚未接入；film-service 需要首帧。
+  - 逐镜生成当前是进程内异步，未落 `video_jobs`，服务重启会丢任务。
+  - Seedance base64、8189 film service 未做真机/真实网络联调。
+  - 回填脚本只 dry-run 过，未对生产小说执行 `--apply`。
+- 下一步：关键帧生成 → job 持久化 → ARK/8189 联调 → 回填 apply → E2E。
