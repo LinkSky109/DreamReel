@@ -1,3 +1,4 @@
+import { AuthImage } from '../../../../components/AuthImage'
 import { AuthVideo } from '../../../../components/AuthVideo'
 import { Icon } from '../../../../components/Icon'
 import { useLang } from '../../../../lib/i18n'
@@ -10,23 +11,57 @@ export function GenerateTab({
   episodeId,
   shot,
   backend,
+  keyframeProvider,
   aspectRatio,
   onChange,
   onGenerate,
+  onGenerateKeyframe,
 }: {
   novelId: string
   episodeId: string
   shot: StoryboardShot
   backend?: VideoBackend
+  keyframeProvider?: string
   aspectRatio: string
   onChange: (patch: StoryboardShotPatch) => void
   onGenerate: () => void
+  onGenerateKeyframe?: () => void
 }) {
   const { t } = useLang()
   const disabled = !backend?.configured || shot.locked || shot.status === 'generating'
 
   return (
     <div className="dr-sb-form">
+      <section className="dr-sb-inspector-section">
+        <div className="dr-sb-inspector-section-head">
+          <div>
+            <h3>{t('首帧', 'Keyframe')}</h3>
+            <p>{t('图生视频的第一帧；film service 必须先生成首帧。', 'First frame for image-to-video; film service requires it.')}</p>
+          </div>
+          <button
+            className="dr-btn"
+            type="button"
+            disabled={!keyframeProvider || shot.locked}
+            onClick={onGenerateKeyframe}
+          >
+            <Icon name="sparkles" size={14} />
+            {shot.keyframeUrl ? t('重新生成首帧', 'Regenerate') : t('生成首帧', 'Generate')}
+          </button>
+        </div>
+        {shot.keyframeUrl ? (
+          <div className="dr-sb-keyframe-preview">
+            <AuthImage src={shot.keyframeUrl} alt={t('首帧', 'Keyframe')} />
+            <span>{shot.keyframeProvider || keyframeProvider || '-'}</span>
+          </div>
+        ) : (
+          <div className="dr-sb-video-empty">
+            <Icon name="sparkles" size={22} />
+            <strong>{t('尚未生成首帧', 'No keyframe yet')}</strong>
+            <p>{t('先解析参考图，再用所选方式生成首帧。', 'Resolve references, then generate a keyframe with the selected provider.')}</p>
+          </div>
+        )}
+      </section>
+
       <section className="dr-sb-inspector-section">
         <div className="dr-sb-inspector-section-head">
           <div>

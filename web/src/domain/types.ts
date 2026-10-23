@@ -987,6 +987,7 @@ export interface NovelEpisode {
   // 视频规格与后端：集级覆盖（Phase 1 契约，逐镜视频启用后生效）
   videoSpec?: NovelVideoSpec | null
   videoBackend?: NovelVideoBackendId | null
+  keyframeProvider?: NovelKeyframeProviderId | null
   createdAt?: string
 }
 
@@ -1105,6 +1106,20 @@ export interface NovelVideoSpec {
 }
 
 export type NovelVideoBackendId = 'mock' | 'comfyui' | 'film-service' | 'seedance' | 'seedance-remote'
+export type NovelKeyframeProviderId = 'auto' | 'ark-seedream' | 'comfyui' | 'reference'
+
+export interface NovelKeyframeBackendInfo {
+  id: NovelKeyframeProviderId
+  name: string
+  configured: boolean
+  capabilities: {
+    referenceImages: number
+    negativePrompt: boolean
+    aspectRatios: string[]
+    output: 'image'
+    async: boolean
+  }
+}
 
 export interface NovelVideoBackendCapabilities {
   kind: 'single-shot' | 'multi-shot-film'
@@ -1246,6 +1261,10 @@ export interface NovelShot {
   status?: NovelShotStatus
   locked?: boolean
   videoUrl?: string | null
+  keyframeUrl?: string | null
+  keyframeProvider?: NovelKeyframeProviderId
+  keyframePrompt?: string
+  keyframeAt?: string
   versions?: NovelShotVersion[]
   lastGeneration?: NovelShotLastGeneration
   referenceImagesCompat?: string[]

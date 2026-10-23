@@ -51,12 +51,14 @@ type ShotInspectorProps = {
   characters: NovelCharacter[]
   states?: NovelEpisodeStates
   backend?: VideoBackend
+  keyframeProvider?: string
   aspectRatio: string
   compiling: boolean
   onClose: () => void
   onSave: (patch: StoryboardShotPatch) => Promise<void>
   onCompile: () => Promise<void>
   onGenerate: () => void
+  onGenerateKeyframe?: () => void
 }
 
 function InspectorBody({
@@ -69,12 +71,14 @@ function InspectorBody({
   characters,
   states,
   backend,
+  keyframeProvider,
   aspectRatio,
   compiling,
   onClose,
   onSave,
   onCompile,
   onGenerate,
+  onGenerateKeyframe,
 }: Omit<ShotInspectorProps, 'open' | 'shot'> & { shot: StoryboardShot }) {
   const { t } = useLang()
   const [tab, setTab] = useState<InspectorTab>(initialTab ?? 'content')
@@ -118,9 +122,11 @@ function InspectorBody({
         episodeId={episodeId}
         shot={draft}
         backend={backend}
+        keyframeProvider={keyframeProvider}
         aspectRatio={aspectRatio}
         onChange={update}
         onGenerate={onGenerate}
+        onGenerateKeyframe={onGenerateKeyframe}
       />
     )
   } else {

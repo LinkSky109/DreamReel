@@ -766,6 +766,34 @@ export const api = {
       `/novels/${id}/episodes/${eid}/shots/${shotId}/versions`
     ),
   getVideoBackends: () => requestData<Record<string, unknown>[]>('/video/backends'),
+  getKeyframeBackends: () => requestData<Record<string, unknown>[]>('/video/keyframe-backends'),
+  setEpisodeKeyframeProvider: (id: string, eid: string, provider: string) =>
+    requestData<{ provider: string }>(`/novels/${id}/episodes/${eid}/keyframe-provider`, {
+      method: 'PUT',
+      body: { provider },
+    }),
+  generateKeyframes: (
+    id: string,
+    eid: string,
+    body: { shotIds?: string[]; provider?: string; onlyMissing?: boolean } = {}
+  ) =>
+    requestData<{
+      provider: string
+      generated: number
+      skipped: number
+      failed: number
+      results: Record<string, unknown>[]
+    }>(`/novels/${id}/episodes/${eid}/shots/keyframes`, { method: 'POST', body }),
+  generateShotKeyframe: (
+    id: string,
+    eid: string,
+    shotId: string,
+    body: { provider?: string } = {}
+  ) =>
+    requestData<Record<string, unknown>>(`/novels/${id}/episodes/${eid}/shots/${shotId}/keyframe`, {
+      method: 'POST',
+      body,
+    }),
   setEpisodeVideoBackend: (
     id: string,
     eid: string,

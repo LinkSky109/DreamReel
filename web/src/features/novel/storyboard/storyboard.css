@@ -1731,3 +1731,27 @@
     animation-iteration-count: 1 !important;
   }
 }
+
+.dr-sb-keyframe-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.dr-sb-keyframe-preview img {
+  width: 96px;
+  height: 170px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.dr-sb-keyframe-preview span {
+  color: var(--meta);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}

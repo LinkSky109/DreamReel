@@ -98,6 +98,10 @@ export interface StoryboardShot {
   progress?: number
   locked: boolean
   videoUrl?: string | null
+  keyframeUrl?: string | null
+  keyframeProvider?: string
+  keyframePrompt?: string
+  keyframeAt?: string
   versions: StoryboardVersion[]
   lastGeneration?: StoryboardLastGeneration
   continuity?: {
@@ -120,6 +124,19 @@ export interface StoryboardQuality {
   generated: number
   failed: number
   generating: number
+}
+
+export interface KeyframeBackend {
+  id: string
+  name: string
+  configured: boolean
+  capabilities?: {
+    referenceImages?: number
+    negativePrompt?: boolean
+    aspectRatios?: string[]
+    output?: 'image'
+    async?: boolean
+  }
 }
 
 export interface VideoBackend {

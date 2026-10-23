@@ -13,6 +13,10 @@ const listNovelAssets = vi.fn()
 const listNovelCharacters = vi.fn()
 const listEpisodeStates = vi.fn()
 const getVideoBackends = vi.fn()
+const getKeyframeBackends = vi.fn()
+const setEpisodeKeyframeProvider = vi.fn()
+const generateKeyframes = vi.fn()
+const generateShotKeyframe = vi.fn()
 const updateShot = vi.fn()
 const addShot = vi.fn()
 const deleteShot = vi.fn()
@@ -39,6 +43,13 @@ vi.mock('../../../lib/api', () => ({
     listNovelCharacters: (id: string) => listNovelCharacters(id),
     listEpisodeStates: (id: string, eid: string) => listEpisodeStates(id, eid),
     getVideoBackends: () => getVideoBackends(),
+    getKeyframeBackends: () => getKeyframeBackends(),
+    setEpisodeKeyframeProvider: (id: string, eid: string, provider: string) =>
+      setEpisodeKeyframeProvider(id, eid, provider),
+    generateKeyframes: (id: string, eid: string, body: unknown) =>
+      generateKeyframes(id, eid, body),
+    generateShotKeyframe: (id: string, eid: string, shotId: string, body: unknown) =>
+      generateShotKeyframe(id, eid, shotId, body),
     updateShot: (
       id: string,
       eid: string,
@@ -231,6 +242,14 @@ describe('StoryboardPage', () => {
         capabilities: { aspectRatios: ['9:16'], duration: { min: 6, max: 12 } },
       },
     ])
+    getKeyframeBackends.mockResolvedValue([
+      { id: 'ark-seedream', name: 'ARK Seedream/SeedEdit', configured: true, capabilities: { referenceImages: 14 } },
+      { id: 'comfyui', name: 'ComfyUI SDXL + IPAdapter', configured: true, capabilities: { referenceImages: 1 } },
+      { id: 'reference', name: '参考图直出', configured: true, capabilities: { referenceImages: 1 } },
+    ])
+    setEpisodeKeyframeProvider.mockResolvedValue({ provider: 'comfyui' })
+    generateKeyframes.mockResolvedValue({ provider: 'comfyui', generated: 1, skipped: 0, failed: 0, results: [] })
+    generateShotKeyframe.mockResolvedValue({})
     updateShot.mockResolvedValue({})
     addShot.mockResolvedValue({})
     deleteShot.mockResolvedValue({ deleted: true })
@@ -352,6 +371,21 @@ describe('StoryboardPage', () => {
         's1',
         expect.objectContaining({ backend: 'mock', aspectRatio: '9:16' })
       )
+    )
+  })
+
+  it('首帧生成方式选择与批量生成', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const select = await screen.findByLabelText('首帧生成')
+    await user.selectOptions(select, 'comfyui')
+    await waitFor(() => expect(setEpisodeKeyframeProvider).toHaveBeenCalledWith('n1', 'ep1', 'comfyui'))
+    await user.click(screen.getByRole('button', { name: '生成缺失首帧' }))
+    await waitFor(() =>
+      expect(generateKeyframes).toHaveBeenCalledWith('n1', 'ep1', {
+        provider: 'comfyui',
+        onlyMissing: true,
+      })
     )
   })
 })

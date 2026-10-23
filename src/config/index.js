@@ -138,6 +138,35 @@ const config = {
     },
   },
 
+  // 首帧生成（Keyframe）：ARK Seedream / ComfyUI SDXL+IPAdapter / 参考图直出
+  keyframe: {
+    provider: process.env.KEYFRAME_PROVIDER || 'auto',
+    arkApiKey: process.env.ARK_API_KEY || process.env.SEEDANCE_API_KEY || '',
+    arkBaseUrl: (process.env.ARK_IMAGE_BASE_URL || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, ''),
+    arkModel: process.env.ARK_IMAGE_MODEL || 'doubao-seedream-4-0-250828',
+    arkSize: process.env.ARK_IMAGE_SIZE || '',
+    arkWatermark: process.env.ARK_IMAGE_WATERMARK === 'true',
+    comfyui: {
+      baseUrl: process.env.COMFYUI_KEYFRAME_BASE_URL || process.env.COMFYUI_BASE_URL || '',
+      apiToken: process.env.COMFYUI_KEYFRAME_API_TOKEN || process.env.COMFYUI_API_TOKEN || '',
+      allowedHosts: splitList(
+        process.env.COMFYUI_KEYFRAME_ALLOWED_HOSTS || process.env.COMFYUI_ALLOWED_HOSTS || ''
+      ),
+      workflow: process.env.COMFYUI_KEYFRAME_WORKFLOW || '',
+      checkpoint: process.env.COMFYUI_KEYFRAME_CHECKPOINT || 'sd_xl_base_1.0.safetensors',
+      steps: parseInt(process.env.COMFYUI_KEYFRAME_STEPS, 10) || 25,
+      cfg: parseFloat(process.env.COMFYUI_KEYFRAME_CFG) || 7,
+      sampler: process.env.COMFYUI_KEYFRAME_SAMPLER || 'dpmpp_2m',
+      scheduler: process.env.COMFYUI_KEYFRAME_SCHEDULER || 'karras',
+      denoise: parseFloat(process.env.COMFYUI_KEYFRAME_DENOISE) || 1,
+      ipadapterWeight: parseFloat(process.env.COMFYUI_KEYFRAME_IPADAPTER_WEIGHT) || 0.7,
+      maxRefs: parseInt(process.env.COMFYUI_KEYFRAME_MAX_REFS, 10) || 1,
+      timeoutMs: parseInt(process.env.COMFYUI_KEYFRAME_TIMEOUT_MS, 10) || 180000,
+      pollIntervalMs: parseInt(process.env.COMFYUI_KEYFRAME_POLL_INTERVAL_MS, 10) || 2000,
+      downloadMaxBytes: parseInt(process.env.COMFYUI_KEYFRAME_DOWNLOAD_MAX_BYTES, 10) || 33554432,
+    },
+  },
+
   // 远程成片服务（8189，film_service.py）：2–6 镜/任务，SMB 仅文档说明（本实现只走 HTTP）
   filmService: {
     url: process.env.FILM_SERVICE_URL || '',
