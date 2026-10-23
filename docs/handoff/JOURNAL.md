@@ -223,3 +223,19 @@
   - Seedance base64、8189 film service 未做真机/真实网络联调。
   - 回填脚本只 dry-run 过，未对生产小说执行 `--apply`。
 - 下一步：关键帧生成 → job 持久化 → ARK/8189 联调 → 回填 apply → E2E。
+
+
+## 2026-10-24 00:10 (+08:00) · lead · 首帧生成合入
+
+- 动作：新增 ARK Seedream、ComfyUI SDXL+IPAdapter、参考图直出三种首帧方式，并在分镜工作台顶栏提供选择。
+- 合并：`5d6ecdf merge: 首帧生成（ARK Seedream / ComfyUI / 参考图）`
+- 结果：
+  - `npm run check` → 后端 1062（1060 pass / 2 skip）/ 前端 170 / 死链 0，exit 0
+  - 覆盖率：51.29 / 47.1 / 37.75 / 52.52
+  - `build:web` + `check:web-build` + E2E 1 passed
+  - 首帧测试 39 passed
+- 未完成/风险：
+  - ARK/ComfyUI 未真机联调；ComfyUI workflow 模板可能需按推理机节点版本替换。
+  - 首帧生成同步执行，尚未并入持久化 job。
+  - 首帧 QA 只查尺寸/画幅/文件大小，未移植黑边/模糊柱/aHash。
+- 下一步：job 持久化 → 真机联调 → 回填 apply → E2E。
