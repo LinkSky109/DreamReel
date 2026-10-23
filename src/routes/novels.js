@@ -78,10 +78,17 @@ import {
   shotVersionSelectSchema,
   videoBackendUpdateSchema,
   shotReferencesUpdateSchema,
+  episodeKeyframeProviderSchema,
+  keyframeGenerateSchema,
 } from '../contracts/novels.js'
 import { requirePermission } from '../middleware/authorize.js'
 import { PERMISSIONS } from '../security/roles.js'
 import { exportShotHandoff, importShotVideos, autoAttachReferences, setShotReferences, listShots } from '../services/shotHandoffService.js'
+import {
+  generateKeyframes,
+  generateShotKeyframe,
+  setEpisodeKeyframeProvider,
+} from '../services/keyframeService.js'
 import {
   updateShot as updateNovelShot,
   addShot as addNovelShot,
@@ -1252,6 +1259,33 @@ router.get('/:id/episodes/:eid/shots/:shotId/versions', async (req, res) => {
 router.put('/:id/episodes/:eid/shots/:shotId/version', validateBody(shotVersionSelectSchema), async (req, res) => {
   try {
     res.json({ success: true, data: await switchNovelShotVersion(req.params.id, req.params.eid, req.params.shotId, bodyOf(req).versionIndex) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 首帧生成方式（集级）
+router.put('/:id/episodes/:eid/keyframe-provider', validateBody(episodeKeyframeProviderSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await setEpisodeKeyframeProvider(req.params.id, req.params.eid, bodyOf(req).provider) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 批量生成首帧（缺失优先）
+router.post('/:id/episodes/:eid/shots/keyframes', validateBody(keyframeGenerateSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await generateKeyframes(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 单镜生成首帧
+router.post('/:id/episodes/:eid/shots/:shotId/keyframe', async (req, res) => {
+  try {
+    res.json({ success: true, data: await generateShotKeyframe(req.params.id, req.params.eid, req.params.shotId, bodyOf(req)) })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
   }

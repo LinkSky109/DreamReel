@@ -5,6 +5,9 @@ import {
   NOVEL_SHOT_DURATION,
   NOVEL_SCREENPLAY_SHOT_COUNT,
   NOVEL_SCREENPLAY_TOTAL_SECONDS,
+  KEYFRAME_PROVIDERS,
+  episodeKeyframeProviderSchema,
+  keyframeGenerateSchema,
   novelShotSchema,
   novelShotCompatSchema,
   novelShotListSchema,
@@ -359,5 +362,39 @@ describe('§6.2 写端点请求体', () => {
   it('PUT shots/:shotId/version：versionIndex 非负', () => {
     assert.equal(shotVersionSelectSchema.parse({ versionIndex: 0 }).versionIndex, 0)
     assert.equal(shotVersionSelectSchema.safeParse({ versionIndex: -1 }).success, false)
+  })
+})
+
+
+describe('首帧生成契约', () => {
+  it('KEYFRAME_PROVIDERS 枚举', () => {
+    assert.deepStrictEqual(KEYFRAME_PROVIDERS, ['auto', 'ark-seedream', 'comfyui', 'reference'])
+  })
+
+  it('集级首帧 provider：合法/非法', () => {
+    assert.strictEqual(episodeKeyframeProviderSchema.parse({ provider: 'ark-seedream' }).provider, 'ark-seedream')
+    assert.strictEqual(episodeKeyframeProviderSchema.safeParse({ provider: 'gpt-image' }).success, false)
+  })
+
+  it('批量首帧请求：shotIds/provider/onlyMissing', () => {
+    const parsed = keyframeGenerateSchema.parse({ shotIds: ['s1'], provider: 'comfyui', onlyMissing: true })
+    assert.deepStrictEqual(parsed.shotIds, ['s1'])
+    assert.strictEqual(parsed.provider, 'comfyui')
+    assert.strictEqual(parsed.onlyMissing, true)
+    assert.strictEqual(keyframeGenerateSchema.safeParse({ provider: 'bad' }).success, false)
+  })
+
+  it('NovelShot 接受 keyframeUrl/provider/prompt/at', () => {
+    const shot = novelShotSchema.parse({
+      index: 1,
+      description: '画面',
+      duration: 6,
+      keyframeUrl: '/storage/images/novels/n/shots/e/shot01.png',
+      keyframeProvider: 'ark-seedream',
+      keyframePrompt: 'A girl at a desk',
+      keyframeAt: '2026-10-23T00:00:00.000Z',
+    })
+    assert.strictEqual(shot.keyframeProvider, 'ark-seedream')
+    assert.ok(shot.keyframeUrl)
   })
 })

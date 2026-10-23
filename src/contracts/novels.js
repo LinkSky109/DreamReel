@@ -132,6 +132,7 @@ export const NOVEL_SHOT_STATUSES = ['draft', 'ready', 'generating', 'completed',
 export const NOVEL_SHOT_REFERENCE_ROLES = ['character', 'clothing', 'equipment', 'scene', 'prop', 'other']
 export const NOVEL_VIDEO_BACKENDS = ['mock', 'comfyui', 'film-service', 'seedance', 'seedance-remote']
 export const NOVEL_VIDEO_ASPECT_RATIOS = ['9:16', '16:9']
+export const KEYFRAME_PROVIDERS = ['auto', 'ark-seedream', 'comfyui', 'reference']
 
 const resourceId = z.string().trim().min(1).max(128)
 /**
@@ -269,6 +270,10 @@ const shotFieldShape = {
   status: z.enum(NOVEL_SHOT_STATUSES).optional(),
   locked: boolish.optional(),
   videoUrl: referenceUrl.nullable().optional(),
+  keyframeUrl: referenceUrl.nullable().optional(),
+  keyframeProvider: z.enum(KEYFRAME_PROVIDERS).optional(),
+  keyframePrompt: z.string().max(5000).optional(),
+  keyframeAt: z.string().max(64).optional(),
   versions: z.array(shotVersionSchema).max(100).optional(),
   lastGeneration: shotLastGenerationSchema.optional(),
 }
@@ -375,6 +380,18 @@ export const videoBackendUpdateSchema = z.object({
   backend: z.enum(NOVEL_VIDEO_BACKENDS),
   model: z.string().trim().min(1).max(128).optional(),
   fallback: z.enum(NOVEL_VIDEO_BACKENDS).optional(),
+})
+
+/** PUT /api/novels/:id/episodes/:eid/keyframe-provider：集级首帧生成方式 */
+export const episodeKeyframeProviderSchema = z.object({
+  provider: z.enum(KEYFRAME_PROVIDERS),
+})
+
+/** POST /api/novels/:id/episodes/:eid/shots/keyframes：批量生成缺失首帧 */
+export const keyframeGenerateSchema = z.object({
+  shotIds: z.array(resourceId).min(1).max(200).optional(),
+  provider: z.enum(KEYFRAME_PROVIDERS).optional(),
+  onlyMissing: boolish.optional(),
 })
 
 /** PUT /api/novels/:id/episodes/:eid/shots/:shotId/prompts：手动覆盖提示词 */
