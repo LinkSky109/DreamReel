@@ -8,6 +8,7 @@ import { isGenericName } from '../utils/nameFilters.js'
 import { buildAppearanceDirective, generateEpisodeStates } from './characterGrowthService.js'
 import { getNovelProjectAsync, listCharactersAsync, listEntitiesAsync } from './novelAsyncReadService.js'
 import { getOrGenerateOutline } from './episodeOutlineService.js'
+import { validateAndRepairScreenplay } from './shotValidator.js'
 
 /**
  * 单集剧本生成（Sprint 21 / S21-3）
@@ -15,8 +16,15 @@ import { getOrGenerateOutline } from './episodeOutlineService.js'
  */
 
 const SHOT_SECONDS = 7.5
-const MIN_TOTAL = 85
-const MAX_TOTAL = 95
+
+const SHOT_TYPES = new Set(['大远景', '远景', '全景', '中景', '近景', '特写'])
+const CAMERA_MOVEMENTS = new Set(['固定', '推', '拉', '摇', '移', '跟', '环绕', '升降'])
+const CHARACTER_ROLES = new Set(['foreground', 'background', 'voice', 'crowd'])
+
+function normalizeEnum(value, allowed, fallback) {
+  const text = String(value || '').trim()
+  return allowed.has(text) ? text : fallback
+}
 
 function heuristicScript(text, target) {
   const shotCount = Math.max(4, Math.round(target / SHOT_SECONDS))
@@ -33,18 +41,6 @@ function heuristicScript(text, target) {
     })
   }
   return { shots, totalSeconds: Number((per * shotCount).toFixed(2)) }
-}
-
-/** 归一：把 shots 时长按比例缩放到 target，并回写 totalSeconds */
-function normalizeTotal(script, target) {
-  const sum = script.shots.reduce((s, x) => s + (Number(x.duration) || 0), 0) || 1
-  const factor = target / sum
-  script.shots = script.shots.map((s) => ({
-    ...s,
-    duration: Number(((Number(s.duration) || 0) * factor).toFixed(2)),
-  }))
-  script.totalSeconds = Number(script.shots.reduce((s, x) => s + x.duration, 0).toFixed(2))
-  return script
 }
 
 /**
@@ -70,8 +66,8 @@ function buildScriptPrompt(text, target, style = {}, ctx = {}) {
     '【任务定位】你不是在写完整剧本或分场大纲，而是把给定小说片段改编为「一集竖屏短剧分镜表」，输出严格 JSON，不要解释。',
     '',
     '【输出格式（固定）】',
-    '{"shots":[{"index":1,"description":"画面（须体现视觉风格与出镜角色）","dialogue":"台词或旁白","duration":秒}]}',
-    '各 shot 的 duration 之和应约等于目标时长（允许 85–95s）。',
+    '{"shots":[{"index":1,"description":"画面（须体现视觉风格与出镜角色）","dialogue":"台词或旁白","duration":秒,"shotType":"景别（大远景/远景/全景/中景/近景/特写）","cameraMovement":"运镜（固定/推/拉/摇/移/跟/环绕/升降）","characters":[{"name":"角色名","role":"foreground"}],"location":"地点","timeOfDay":"时间（白天/夜晚/黄昏…）","emotion":"情绪基调","note":"备注","motionPrompt":"英文动作提示词（一镜一动作 + 镜头运动，给 ComfyUI）","keyframePrompt":"英文首帧提示词（静态姿势/构图/光线，不含动作）"}]}',
+    '单镜 duration 落在 6–12 秒；全片 8–15 镜；各 shot 的 duration 之和应约等于目标时长（允许 85–95s）。',
     '',
     '【分镜硬性要求】',
     '1. 每个分镜都必须有「人」：至少一个具名角色出镜且在做某事；禁止纯风景/纯气氛/纯空镜。',
@@ -180,26 +176,54 @@ export async function generateEpisodeScript(novelId, episodeId, opts = {}) {
       }
       if (data && Array.isArray(data.shots) && data.shots.length) {
         screenplay = {
-          shots: data.shots.map((s, i) => ({
-            index: i + 1,
-            description: s.description || '',
-            dialogue: s.dialogue || '',
-            duration: Number(s.duration) || SHOT_SECONDS,
-          })),
+          // TODO(contract): shotType/cameraMovement/characters/location/timeOfDay/emotion/props/actionBeat/note
+          // 需在 src/contracts/novels.js + docs/api/v1.md 同步 NovelShot 契约（契约分支负责）。
+          shots: data.shots.map((s, i) => {
+            const promptOverrides = {}
+            if (s.motionPrompt) promptOverrides.motion = String(s.motionPrompt).trim()
+            if (s.keyframePrompt) promptOverrides.keyframe = String(s.keyframePrompt).trim()
+            return {
+              index: i + 1,
+              description: s.description || '',
+              dialogue: s.dialogue || '',
+              narration: s.narration || '',
+              duration: Number(s.duration) || SHOT_SECONDS,
+              shotType: normalizeEnum(s.shotType, SHOT_TYPES, '中景'),
+              cameraMovement: normalizeEnum(s.cameraMovement, CAMERA_MOVEMENTS, '固定'),
+              characters: Array.isArray(s.characters)
+                ? s.characters
+                    .filter((c) => c && c.name)
+                    .map((c) => ({
+                      name: String(c.name).trim(),
+                      role: normalizeEnum(c.role, CHARACTER_ROLES, 'foreground'),
+                      ...(c.characterId ? { characterId: c.characterId } : {}),
+                    }))
+                : [],
+              location: String(s.location || '').trim(),
+              timeOfDay: String(s.timeOfDay || '').trim(),
+              emotion: String(s.emotion || '').trim(),
+              props: Array.isArray(s.props) ? s.props.filter(Boolean).map(String) : [],
+              actionBeat: String(s.actionBeat || '').trim(),
+              note: String(s.note || '').trim(),
+              ...(Object.keys(promptOverrides).length ? { promptOverrides } : {}),
+            }
+          }),
           totalSeconds: 0,
         }
-        screenplay = normalizeTotal(screenplay, target)
+        const repaired = validateAndRepairScreenplay(screenplay.shots, target)
+        if (repaired.repairs.length) {
+          logger.info(`剧本分镜校验修复：${repaired.repairs.join('；')}`)
+        }
+        screenplay = { shots: repaired.shots, totalSeconds: repaired.totalSeconds }
         provider = 'llm'
       }
     } catch (error) {
       logger.warn(`剧本 LLM 失败，回退启发式：${error.message}`)
     }
   }
-  if (!screenplay) screenplay = normalizeTotal(heuristicScript(text, target), target)
-
-  // 时长约束（85–95）
-  if (screenplay.totalSeconds < MIN_TOTAL || screenplay.totalSeconds > MAX_TOTAL) {
-    screenplay = normalizeTotal(screenplay, target)
+  if (!screenplay) {
+    const repaired = validateAndRepairScreenplay(heuristicScript(text, target).shots, target)
+    screenplay = { shots: repaired.shots, totalSeconds: repaired.totalSeconds }
   }
 
   ep.screenplay = screenplay
