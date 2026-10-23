@@ -116,6 +116,7 @@
 | 2026-10-23 09:50 | Redis 双实例集成 | 限流共享 + 幂等重放 2/2 通过 | lead |
 | 2026-10-23 11:10 | 覆盖率增量 | 50.39/46.65/35.23/51.58；门槛 50/46/35/51 | lead |
 | 2026-10-23 12:00 | 最终收口 | `npm run check` 946/162 exit 0；e2e/build/smoke 通过 | lead |
+| 2026-10-23 23:35 | R4 合并后门禁 | `npm run check` 1050/169 exit 0；死链 0；`build:web` + `check:web-build` + E2E 1 passed | lead |
 
 > 合并 main 前必须重跑 `npm run check` + `series:verify` + 恢复演练。
 

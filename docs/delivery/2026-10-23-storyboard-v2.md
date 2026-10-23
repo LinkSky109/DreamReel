@@ -76,6 +76,8 @@
 | `npm run check:api` | 后端 361 端点；前端死链 **0** |
 | `npm run check:docs` | 文档缺失 0 |
 | 分支目标测试 | 契约 27、管线 36、视频后端 41、前端全量 169 |
+| `npm run build:web` | exit 0；`check:web-build` OK（4 个 hashed 资源，入口唯一） |
+| `npm run test:e2e` | 1 passed（登录 → 新建项目 → 编辑器保存重开 → 小说详情） |
 | `git diff --check` | 通过 |
 
 ## 5. 未完成 / 风险
