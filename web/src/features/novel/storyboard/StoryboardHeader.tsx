@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { Icon } from '../../../components/Icon'
 import { useLang } from '../../../lib/i18n'
 import type { ShotSaveState } from './useShotDraft'
-import type { StoryboardView, VideoBackend } from './types'
+import type { KeyframeBackend, StoryboardView, VideoBackend } from './types'
 
 type StoryboardHeaderProps = {
   novelId: string
@@ -19,6 +19,10 @@ type StoryboardHeaderProps = {
   backends: VideoBackend[]
   backendId: string
   onBackendChange: (backendId: string) => void
+  keyframeBackends: KeyframeBackend[]
+  keyframeProvider: string
+  onKeyframeProviderChange: (provider: string) => void
+  onGenerateKeyframes: () => void
   busy: boolean
   onValidate: () => void
   onResolveRefs: () => void
@@ -50,6 +54,10 @@ export function StoryboardHeader({
   backends,
   backendId,
   onBackendChange,
+  keyframeBackends,
+  keyframeProvider,
+  onKeyframeProviderChange,
+  onGenerateKeyframes,
   busy,
   onValidate,
   onResolveRefs,
@@ -60,6 +68,7 @@ export function StoryboardHeader({
   const { t } = useLang()
   const configuredBackends = backends.filter((backend) => backend.configured)
   const backendAvailable = configuredBackends.length > 0
+  const configuredKeyframeBackends = keyframeBackends.filter((backend) => backend.configured)
 
   return (
     <header className="dr-sb-header">
@@ -148,6 +157,35 @@ export function StoryboardHeader({
             ))}
           </select>
         </label>
+
+        <label className="dr-sb-backend">
+          <span>{t('首帧生成', 'Keyframes')}</span>
+          <select
+            className="dr-select"
+            value={keyframeProvider}
+            disabled={busy || !configuredKeyframeBackends.length}
+            onChange={(event) => onKeyframeProviderChange(event.target.value)}
+          >
+            {!configuredKeyframeBackends.length ? (
+              <option value="">{t('暂无可选方式', 'Not configured')}</option>
+            ) : null}
+            {configuredKeyframeBackends.map((backend) => (
+              <option value={backend.id} key={backend.id}>
+                {backend.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <button
+          className="dr-btn"
+          type="button"
+          disabled={busy || !configuredKeyframeBackends.length}
+          onClick={onGenerateKeyframes}
+        >
+          <Icon name="sparkles" size={15} />
+          {t('生成缺失首帧', 'Generate keyframes')}
+        </button>
 
         <button
           className="dr-btn dr-btn-primary"

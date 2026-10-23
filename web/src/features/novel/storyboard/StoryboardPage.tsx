@@ -23,6 +23,7 @@ import type {
   StoryboardShot,
   StoryboardShotPatch,
   StoryboardView,
+  KeyframeBackend,
   VideoBackend,
 } from './types'
 import './storyboard.css'
@@ -42,6 +43,20 @@ function useMediaQuery(query: string) {
     return () => media.removeEventListener?.('change', update)
   }, [query])
   return matches
+}
+
+function normalizeKeyframeBackends(raw: Record<string, unknown>[] | undefined): KeyframeBackend[] {
+  return (raw ?? [])
+    .filter((item) => typeof item.id === 'string' && typeof item.name === 'string')
+    .map((item) => ({
+      id: item.id as string,
+      name: item.name as string,
+      configured: item.configured !== false,
+      capabilities:
+        item.capabilities && typeof item.capabilities === 'object'
+          ? (item.capabilities as KeyframeBackend['capabilities'])
+          : undefined,
+    }))
 }
 
 function normalizeBackends(raw: Record<string, unknown>[] | undefined): VideoBackend[] {
@@ -82,6 +97,7 @@ export function StoryboardPage() {
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('content')
   const [backendId, setBackendId] = useState('')
+  const [keyframeProvider, setKeyframeProvider] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [compilingShot, setCompilingShot] = useState<string | null>(null)
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null)
@@ -122,11 +138,17 @@ export function StoryboardPage() {
     queryFn: () => api.getVideoBackends(),
     retry: false,
   })
+  const keyframeBackendsQuery = useQuery({
+    queryKey: ['keyframe-backends'],
+    queryFn: () => api.getKeyframeBackends(),
+    retry: false,
+  })
 
   const episode = (episodesQuery.data ?? []).find((item) => item.id === eid)
   const episodeMeta = episode as
     | (typeof episode & {
         videoBackend?: string
+        keyframeProvider?: string
         videoSpec?: { aspectRatio?: string; resolution?: string; fps?: number }
       })
     | undefined
@@ -137,6 +159,8 @@ export function StoryboardPage() {
   const characters = useMemo(() => charactersQuery.data ?? [], [charactersQuery.data])
   const backends = normalizeBackends(backendsQuery.data)
   const configuredBackends = backends.filter((backend) => backend.configured)
+  const keyframeBackends = normalizeKeyframeBackends(keyframeBackendsQuery.data)
+  const configuredKeyframeBackends = keyframeBackends.filter((backend) => backend.configured)
   const rawShots = useMemo(() => {
     const payload = shotsQuery.data as unknown
     if (Array.isArray(payload)) return payload
@@ -144,6 +168,7 @@ export function StoryboardPage() {
       return (payload as { shots: unknown[] }).shots
     }
     return []
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `shots` here is a payload property, not the state variable
   }, [shotsQuery.data])
   const stateCharacterIds = useMemo(
     () =>
@@ -197,6 +222,22 @@ export function StoryboardPage() {
     // episodeMeta is intentionally read only when the episode or backend list changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backendsQuery.data, episode?.id])
+
+  useEffect(() => {
+    if (
+      episodeMeta?.keyframeProvider &&
+      configuredKeyframeBackends.some((backend) => backend.id === episodeMeta.keyframeProvider)
+    ) {
+      setKeyframeProvider(episodeMeta.keyframeProvider)
+      return
+    }
+    setKeyframeProvider((current) =>
+      configuredKeyframeBackends.some((backend) => backend.id === current)
+        ? current
+        : configuredKeyframeBackends[0]?.id ?? ''
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keyframeBackendsQuery.data, episode?.id])
 
   useEffect(() => {
     if (shots.length && (!selectedId || !shots.some((shot) => shot.id === selectedId))) {
@@ -424,6 +465,36 @@ export function StoryboardPage() {
     if (target) void reorder(shotId, target.id)
   }
 
+  const changeKeyframeProvider = async (nextProvider: string) => {
+    const previous = keyframeProvider
+    setKeyframeProvider(nextProvider)
+    try {
+      await api.setEpisodeKeyframeProvider(id, eid, nextProvider)
+      showToast(t('本集首帧生成方式已更新', 'Episode keyframe provider updated'), 'success')
+    } catch (error) {
+      setKeyframeProvider(previous)
+      showToast((error as Error).message, 'error')
+    }
+  }
+
+  const generateKeyframesAction = async () => {
+    if (!keyframeProvider) {
+      showToast(t('请先选择首帧生成方式', 'Choose a keyframe provider'), 'error')
+      return
+    }
+    await runAction('keyframes', async () => {
+      const result = await api.generateKeyframes(id, eid, {
+        provider: keyframeProvider,
+        onlyMissing: true,
+      })
+      await refreshShots()
+      return t(
+        `首帧生成：${result.generated} 成功 / ${result.failed} 失败 / ${result.skipped} 跳过`,
+        `Keyframes: ${result.generated} generated / ${result.failed} failed / ${result.skipped} skipped`
+      )
+    })
+  }
+
   const changeBackend = async (nextBackend: string) => {
     const previous = backendId
     setBackendId(nextBackend)
@@ -501,6 +572,10 @@ export function StoryboardPage() {
         backends={backends}
         backendId={backendId}
         onBackendChange={(next) => void changeBackend(next)}
+        keyframeBackends={configuredKeyframeBackends}
+        keyframeProvider={keyframeProvider}
+        onKeyframeProviderChange={(next) => void changeKeyframeProvider(next)}
+        onGenerateKeyframes={() => void generateKeyframesAction()}
         busy={Boolean(busyAction)}
         onValidate={() =>
           void runAction('validate', async () => {
@@ -661,6 +736,7 @@ export function StoryboardPage() {
           characters={characters}
           states={statesQuery.data}
           backend={activeBackend}
+          keyframeProvider={keyframeProvider}
           aspectRatio={aspectRatio}
           compiling={compilingShot === selectedShot?.id}
           onClose={() => setInspectorOpen(false)}
@@ -669,6 +745,20 @@ export function StoryboardPage() {
           }
           onCompile={() => (selectedShot ? compileShot(selectedShot.id) : Promise.resolve())}
           onGenerate={() => (selectedShot ? requestGenerate(selectedShot.id) : undefined)}
+          onGenerateKeyframe={() =>
+            selectedShot
+              ? void runAction('keyframe', async () => {
+                  const result = await api.generateKeyframes(id, eid, {
+                    provider: keyframeProvider,
+                    shotIds: [selectedShot.id],
+                  })
+                  await refreshShots()
+                  const first = result.results[0] as { status?: string; error?: string } | undefined
+                  if (first?.status === 'failed') throw new Error(first.error || '首帧生成失败')
+                  return t('首帧已生成', 'Keyframe generated')
+                })
+              : undefined
+          }
         />
       </div>
 

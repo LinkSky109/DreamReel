@@ -187,6 +187,10 @@ export function normalizeShots(rawShots: unknown[], context: StoryboardLoadConte
         progress: asNumber(raw.progress) || undefined,
         locked: Boolean(raw.locked),
         videoUrl,
+        keyframeUrl: asString(raw.keyframeUrl) || undefined,
+        keyframeProvider: asString(raw.keyframeProvider) || undefined,
+        keyframePrompt: asString(raw.keyframePrompt) || undefined,
+        keyframeAt: asString(raw.keyframeAt) || undefined,
         versions,
         lastGeneration:
           raw.lastGeneration && typeof raw.lastGeneration === 'object'
