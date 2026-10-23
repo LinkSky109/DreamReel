@@ -249,11 +249,12 @@ export async function autoAttachReferences(novelId, episodeId, opts = {}) {
   return { episodeId, shots: shots.length, shotsTouched, refsAdded, maxPerShot, missing: resolution.missing }
 }
 
-/** 手动设置某分镜的参考图；支持 URL 数组或结构化 reference 对象（统一标记 source=manual） */
-export async function setShotReferences(novelId, episodeId, index, referenceImages = []) {
+/** 设置某分镜的参考图；兼容 :index / :shotId，支持 URL 数组或结构化 reference 对象 */
+export async function setShotReferences(novelId, episodeId, shotRef, referenceImages = [], source = 'manual') {
   const episode = await getEpisodeOrThrow(novelId, episodeId)
-  const shot = (episode.screenplay?.shots || []).find((s) => s.index === Number(index))
-  if (!shot) throw new Error(`shot not found: ${index}`)
+  const shots = episode.screenplay?.shots || []
+  const shot = shots.find((s) => String(s.id) === String(shotRef) || Number(s.index) === Number(shotRef))
+  if (!shot) throw new Error(`shot not found: ${shotRef}`)
   const list = Array.isArray(referenceImages) ? referenceImages.filter(Boolean) : []
   const references = list.map((item) => {
     if (typeof item === 'string') {
@@ -262,12 +263,14 @@ export async function setShotReferences(novelId, episodeId, index, referenceImag
         role: 'other',
         name: item.split('/').pop() || item,
         primary: false,
-        source: 'manual',
+        source,
       }
     }
-    return { ...item, source: item.source === 'auto' ? 'auto' : 'manual' }
+    return { ...item, source: item.source || source }
   })
-  if (references.length) references[0].primary = true
+  const primary = references.find((r) => r.primary) || references[0]
+  if (primary) primary.primary = true
+  references.forEach((r) => { if (r !== primary) r.primary = false })
   shot.references = references
   shot.referenceImages = references.map((r) => r.url)
   await updateEpisode(novelId, episode)

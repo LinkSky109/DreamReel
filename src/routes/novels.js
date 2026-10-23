@@ -64,10 +64,41 @@ import {
   episodeAssetsSchema,
   seasonBulkSchema,
   seasonAssetsBulkSchema,
+  shotUpdateSchema,
+  shotCreateSchema,
+  shotOrderSchema,
+  shotSplitSchema,
+  shotMergeSchema,
+  shotPromptsUpdateSchema,
+  shotCompilePromptsSchema,
+  shotResolveRefsSchema,
+  shotValidateSchema,
+  shotGenerateSchema,
+  shotGenerateBatchSchema,
+  shotVersionSelectSchema,
+  videoBackendUpdateSchema,
+  shotReferencesUpdateSchema,
 } from '../contracts/novels.js'
 import { requirePermission } from '../middleware/authorize.js'
 import { PERMISSIONS } from '../security/roles.js'
 import { exportShotHandoff, importShotVideos, autoAttachReferences, setShotReferences, listShots } from '../services/shotHandoffService.js'
+import {
+  updateShot as updateNovelShot,
+  addShot as addNovelShot,
+  deleteShot as deleteNovelShot,
+  reorderShots as reorderNovelShots,
+  splitShot as splitNovelShot,
+  mergeShots as mergeNovelShots,
+  updateShotPrompts as updateNovelShotPrompts,
+  compilePrompts as compileNovelShotPrompts,
+  resolveRefs as resolveNovelShotRefs,
+  validateShots as validateNovelShots,
+  generateShot as generateNovelShot,
+  generateShotBatch as generateNovelShotBatch,
+  listShotVersions as listNovelShotVersions,
+  switchShotVersion as switchNovelShotVersion,
+  setEpisodeVideoBackend as setNovelEpisodeVideoBackend,
+} from '../services/novelShotService.js'
 
 /**
  * 小说 → 剧集 路由（Sprint 19），挂载 /api/novels
@@ -1102,6 +1133,139 @@ router.get('/:id/episodes/:eid/shots', async (req, res) => {
   }
 })
 
+// 更新单镜（内容/时长/景别/运镜/人物等）
+router.patch('/:id/episodes/:eid/shots/:shotId', validateBody(shotUpdateSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await updateNovelShot(req.params.id, req.params.eid, req.params.shotId, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 新增单镜
+router.post('/:id/episodes/:eid/shots', validateBody(shotCreateSchema), async (req, res) => {
+  try {
+    res.status(201).json({ success: true, data: await addNovelShot(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 删除单镜
+router.delete('/:id/episodes/:eid/shots/:shotId', async (req, res) => {
+  try {
+    res.json({ success: true, data: await deleteNovelShot(req.params.id, req.params.eid, req.params.shotId) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 拖拽排序
+router.put('/:id/episodes/:eid/shots/order', validateBody(shotOrderSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await reorderNovelShots(req.params.id, req.params.eid, bodyOf(req).shotIds) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 拆分/合并
+router.post('/:id/episodes/:eid/shots/:shotId/split', validateBody(shotSplitSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await splitNovelShot(req.params.id, req.params.eid, req.params.shotId, bodyOf(req).atSeconds) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+router.post('/:id/episodes/:eid/shots/:shotId/merge', validateBody(shotMergeSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await mergeNovelShots(req.params.id, req.params.eid, req.params.shotId, bodyOf(req).withShotId) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 提示词：手动覆盖 / 批量编译
+router.put('/:id/episodes/:eid/shots/:shotId/prompts', validateBody(shotPromptsUpdateSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await updateNovelShotPrompts(req.params.id, req.params.eid, req.params.shotId, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+router.post('/:id/episodes/:eid/shots/compile-prompts', validateBody(shotCompilePromptsSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await compileNovelShotPrompts(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 参考图解析（本集阶段图优先）
+router.post('/:id/episodes/:eid/shots/resolve-refs', validateBody(shotResolveRefsSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await resolveNovelShotRefs(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 校验/修复 8–15 镜、6–12s、85–95s
+router.post('/:id/episodes/:eid/shots/validate', validateBody(shotValidateSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await validateNovelShots(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 单镜/批量生成（异步）
+router.post('/:id/episodes/:eid/shots/:shotId/generate', validateBody(shotGenerateSchema), async (req, res) => {
+  try {
+    const data = await generateNovelShot(req.params.id, req.params.eid, req.params.shotId, bodyOf(req))
+    res.status(202).json({ success: true, data })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+router.post('/:id/episodes/:eid/shots/generate-batch', validateBody(shotGenerateBatchSchema), async (req, res) => {
+  try {
+    const data = await generateNovelShotBatch(req.params.id, req.params.eid, bodyOf(req))
+    res.status(202).json({ success: true, data })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 版本
+router.get('/:id/episodes/:eid/shots/:shotId/versions', async (req, res) => {
+  try {
+    res.json({ success: true, data: await listNovelShotVersions(req.params.id, req.params.eid, req.params.shotId) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+router.put('/:id/episodes/:eid/shots/:shotId/version', validateBody(shotVersionSelectSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await switchNovelShotVersion(req.params.id, req.params.eid, req.params.shotId, bodyOf(req).versionIndex) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 集级视频后端
+router.put('/:id/episodes/:eid/video-backend', validateBody(videoBackendUpdateSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await setNovelEpisodeVideoBackend(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
 // 按分镜文本自动匹配设定图
 router.post('/:id/episodes/:eid/shots/auto-refs', async (req, res) => {
   try {
@@ -1111,11 +1275,17 @@ router.post('/:id/episodes/:eid/shots/auto-refs', async (req, res) => {
   }
 })
 
-// 手动设置某分镜参考图
-router.put('/:id/episodes/:eid/shots/:index/refs', async (req, res) => {
+// 手动设置某分镜参考图（兼容 :index 与 :shotId；支持旧 referenceImages 与新 references）
+router.put('/:id/episodes/:eid/shots/:shotRef/refs', validateBody(shotReferencesUpdateSchema), async (req, res) => {
   try {
-    const { referenceImages } = req.body || {}
-    res.json({ success: true, data: await setShotReferences(req.params.id, req.params.eid, req.params.index, referenceImages) })
+    const body = bodyOf(req)
+    const data = await setShotReferences(
+      req.params.id,
+      req.params.eid,
+      req.params.shotRef,
+      body.references || body.referenceImages || []
+    )
+    res.json({ success: true, data })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
   }

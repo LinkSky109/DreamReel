@@ -334,6 +334,7 @@ export const shotUpdateSchema = z.object({
   emotion: z.string().max(200).optional(),
   props: z.array(z.string().max(200)).max(100).optional(),
   actionBeat: z.string().max(2000).optional(),
+  locked: boolish.optional(),
 })
 
 /** POST /api/novels/:id/episodes/:eid/shots：新增分镜（index 缺省追加到末尾，duration 缺省由 service 兜底 7.5s） */
