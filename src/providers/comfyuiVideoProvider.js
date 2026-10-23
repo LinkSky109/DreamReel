@@ -100,6 +100,27 @@ export class ComfyuiVideoProvider extends BaseVideoProvider {
     return true
   }
 
+  /**
+   * 统一后端能力元数据（Phase 5）。参考图上限取决于工作流里 LoadImage 节点数（默认模板 1 个）。
+   */
+  capabilities() {
+    const loadImageNodes = Object.values(this.template || {}).filter(
+      (node) => node?.class_type === 'LoadImage' || node?.class_type === 'LoadImageMask'
+    ).length
+    return {
+      kind: 'single-shot',
+      referenceImages: loadImageNodes,
+      negativePrompt: true,
+      aspectRatios: ['16:9', '9:16'],
+      duration: { min: 0.5, max: 30 },
+      frameRule: 'any',
+      maxShotsPerJob: 1,
+      audio: true,
+      output: 'clip',
+      async: true,
+    }
+  }
+
   isConfigured() {
     return Boolean(this.baseUrl)
   }
