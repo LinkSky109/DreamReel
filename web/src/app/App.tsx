@@ -53,8 +53,10 @@ const RecycleBinPage = lazy(() =>
 const LoginPage = lazy(() =>
   import('../pages/Login').then((module) => ({ default: module.LoginPage }))
 )
-const ShotsPage = lazy(() =>
-  import('../pages/ShotsPage').then((module) => ({ default: module.ShotsPage }))
+const StoryboardPage = lazy(() =>
+  import('../features/novel/storyboard/StoryboardPage').then((module) => ({
+    default: module.StoryboardPage,
+  }))
 )
 const NovelDetailPage = lazy(() =>
   import('../pages/NovelDetail').then((module) => ({ default: module.NovelDetailPage }))
@@ -156,7 +158,8 @@ export function App() {
             element={<NovelsPage />}
           />
           <Route path="/novel/:id" element={<NovelDetailPage />} />
-          <Route path="/novel/:id/shots/:eid" element={<ShotsPage />} />
+          <Route path="/novel/:id/episodes/:eid/storyboard" element={<StoryboardPage />} />
+          <Route path="/novel/:id/shots/:eid" element={<StoryboardPage />} />
 
           {/* 其余页面：渐进迁移桥 */}
           <Route path="/challenges" element={<ChallengesPage />} />
