@@ -129,16 +129,38 @@ describe('影评社区 /api/community', () => {
     assert.equal(res.status, 409)
   })
 
+  it('GET /reports* 匿名一律 401（不再整前缀公开）', async () => {
+    for (const url of [
+      '/api/community/reports',
+      '/api/community/reports/pending',
+      `/api/community/reports/${reportId}`,
+    ]) {
+      const res = await request(app).get(url)
+      assert.equal(res.status, 401, `${url} should require login`)
+      assert.equal(res.body.error, '未登录，请先登录')
+    }
+    const process = await request(app)
+      .post(`/api/community/reports/${reportId}/process`)
+      .send({ decision: 'approved' })
+    assert.equal(process.status, 401)
+  })
+
   it('GET /reports/pending 列出待处理；GET /reports/:id 详情与 404', async () => {
-    let res = await request(app).get('/api/community/reports/pending')
+    let res = await request(app)
+      .get('/api/community/reports/pending')
+      .set('Authorization', `Bearer ${token1}`)
     assert.equal(res.status, 200)
     assert.ok(res.body.data.some((r) => r.id === reportId))
 
-    res = await request(app).get(`/api/community/reports/${reportId}`)
+    res = await request(app)
+      .get(`/api/community/reports/${reportId}`)
+      .set('Authorization', `Bearer ${token1}`)
     assert.equal(res.status, 200)
     assert.equal(res.body.data.id, reportId)
 
-    res = await request(app).get('/api/community/reports/rep_missing_xyz')
+    res = await request(app)
+      .get('/api/community/reports/rep_missing_xyz')
+      .set('Authorization', `Bearer ${token1}`)
     assert.equal(res.status, 404)
   })
 

@@ -19,6 +19,15 @@ import {
 import { storageService } from '../services/storageService.js'
 
 /**
+ * 举报相关接口必须登录：即使 ALLOW_ANONYMOUS 开启（本地/测试默认），
+ * 匿名占位身份也不算有效登录态，统一返回 401。
+ */
+function requireLogin(req, res, next) {
+  if (!req.auth) return res.status(401).json({ error: '未登录，请先登录' })
+  next()
+}
+
+/**
  * 影评社区（Wave 2）路由，挂载于 /api/community。
  *
  * 原实现位于孤立的 src/app.js（独立 node:http 服务、import 即报错）。此处以标准
@@ -206,7 +215,8 @@ router.post('/reports', async (req, res) => {
 })
 
 // 举报列表（可按 status 过滤；不传返回全部）
-router.get('/reports', async (req, res) => {
+// 举报含举报人/审核状态，属敏感数据：即使全局闸门关闭也必须登录。
+router.get('/reports', requireLogin, async (req, res) => {
   try {
     const data = await getReports(req.query.status || null)
     res.json({ success: true, data })
@@ -216,7 +226,7 @@ router.get('/reports', async (req, res) => {
 })
 
 // 待处理举报
-router.get('/reports/pending', async (_req, res) => {
+router.get('/reports/pending', requireLogin, async (_req, res) => {
   try {
     const data = await getPendingReports()
     res.json({ success: true, data })
@@ -226,7 +236,7 @@ router.get('/reports/pending', async (_req, res) => {
 })
 
 // 举报详情
-router.get('/reports/:id', async (req, res) => {
+router.get('/reports/:id', requireLogin, async (req, res) => {
   try {
     const report = await getReport(req.params.id)
     if (!report) {
@@ -239,7 +249,7 @@ router.get('/reports/:id', async (req, res) => {
 })
 
 // 处理举报（审核通过则隐藏被举报影评）
-router.post('/reports/:id/process', async (req, res) => {
+router.post('/reports/:id/process', requireLogin, async (req, res) => {
   try {
     const { decision, adminNote } = req.body || {}
     const adminId = req.userId

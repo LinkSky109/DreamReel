@@ -9,12 +9,24 @@ const rows = [
 
 function repoImpl(data = rows) {
   return {
-    list: async () => data.map((r) => ({ ...r, orgId: 'default', version: 1, deletedAt: null })),
-    findById: async (id) => {
+    list: async (opts = {}) =>
+      data
+        .map((r) => ({ ...r, orgId: 'default', version: 1, deletedAt: null }))
+        .filter((r) => matchesOwner(r, opts)),
+    findById: async (id, opts = {}) => {
       const row = data.find((r) => r.id === id)
-      return row ? { ...row, orgId: 'default', version: 1, deletedAt: null } : null
+      if (!row) return null
+      const doc = { ...row, orgId: 'default', version: 1, deletedAt: null }
+      return matchesOwner(doc, opts) ? doc : null
     },
   }
+}
+
+/** 模拟仓库的 owner 过滤语义（includeUnowned 为迁移期兼容开关）。 */
+function matchesOwner(doc, { ownerId, includeUnowned = false } = {}) {
+  if (ownerId === undefined) return true
+  if (!doc.ownerId) return includeUnowned
+  return doc.ownerId === ownerId
 }
 
 function loggerStub() {
@@ -110,5 +122,39 @@ describe('novelReadService（PostgreSQL only）', () => {
     })
     await assert.rejects(() => service.list(), /pg unavailable/)
     assert.equal(legacyCalls, 0)
+  })
+
+  it('owner 隔离：只返回本人小说，他人小说 get 视为不存在', async () => {
+    const owned = [
+      { ...rows[0], ownerId: 'user-a' },
+      { ...rows[1], ownerId: 'user-b' },
+    ]
+    const service = createNovelReadService({ getRepo: () => repoImpl(owned), log: loggerStub() })
+
+    const listA = await service.list({ ownerId: 'user-a' })
+    assert.deepEqual(listA.map((r) => r.id), ['n1'])
+
+    await assert.rejects(() => service.get('n2', { ownerId: 'user-a' }), /not found/i)
+    assert.equal((await service.get('n1', { ownerId: 'user-a' })).id, 'n1')
+  })
+
+  it('owner 隔离：历史 NULL owner 行在迁移期保持可读', async () => {
+    const legacy = [{ ...rows[0], ownerId: null }]
+    const service = createNovelReadService({ getRepo: () => repoImpl(legacy), log: loggerStub() })
+
+    assert.equal((await service.get('n1', { ownerId: 'user-a' })).id, 'n1')
+    assert.deepEqual((await service.list({ ownerId: 'user-b' })).map((r) => r.id), ['n1'])
+  })
+
+  it('owner 隔离：组织管理员不过滤 owner', async () => {
+    const owned = [
+      { ...rows[0], ownerId: 'user-a' },
+      { ...rows[1], ownerId: 'user-b' },
+    ]
+    const service = createNovelReadService({ getRepo: () => repoImpl(owned), log: loggerStub() })
+
+    const list = await service.list({ ownerId: 'admin', isOrgAdmin: true })
+    assert.deepEqual(list.map((r) => r.id), ['n2', 'n1'])
+    assert.equal((await service.get('n2', { ownerId: 'admin', isOrgAdmin: true })).id, 'n2')
   })
 })

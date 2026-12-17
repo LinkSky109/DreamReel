@@ -13,6 +13,7 @@ async function assertContract(repo, orgId) {
     author: 'tester',
     count: 3,
     style: { name: '废土' },
+    ownerId: 'owner-1',
   }
   const created = await repo.create(base, { orgId })
   assert.equal(created.id, base.id)
@@ -26,6 +27,10 @@ async function assertContract(repo, orgId) {
   assert.deepEqual(found.style, { name: '废土' })
 
   assert.equal(await repo.findById(base.id, { orgId: 'other-org' }), null)
+  // owner 过滤：他人 owner 读不到；未传 owner 时不过滤（内部/迁移脚本兼容）
+  assert.equal(await repo.findById(base.id, { orgId, ownerId: 'other-owner' }), null)
+  assert.equal((await repo.findById(base.id, { orgId, ownerId: 'owner-1' })).id, base.id)
+  assert.equal((await repo.list({ orgId, ownerId: 'other-owner' })).length, 0)
 
   await assert.rejects(() => repo.create(base, { orgId }), (error) => error.code === 'CONFLICT')
 
@@ -72,5 +77,16 @@ describe('NovelRepository 契约 · PostgreSQL 适配器', { skip: !DATABASE_URL
 
   it('满足创建/查询/更新/软删契约', async () => {
     await assertContract(repo, orgId)
+  })
+
+  it('owner 只增不减：update 不带 owner 时保留原有归属', async () => {
+    const id = `${orgId}-keep-owner`
+    await repo.create({ id, title: '归属保留', ownerId: 'owner-1' }, { orgId })
+
+    const updated = await repo.update(id, { title: '改名' }, { orgId, expectedVersion: 1 })
+    assert.equal(updated.ownerId, 'owner-1')
+
+    const patchOther = await repo.update(id, { title: '再改', ownerId: 'owner-2' }, { orgId, expectedVersion: 2 })
+    assert.equal(patchOther.ownerId, 'owner-2', '显式 patch owner 仍生效')
   })
 })

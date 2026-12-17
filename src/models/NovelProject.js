@@ -32,6 +32,11 @@ export class NovelProject {
     this.marks = Array.isArray(data.marks) ? data.marks : []
     // 改编分镜草稿：由段落标记生成，后续可导出/送入制作
     this.storyboard = Array.isArray(data.storyboard) ? data.storyboard : []
+    // 归属用户（owner 隔离）。迁移期历史数据可能为 null（见 016 迁移注释）。
+    this.ownerId = data.ownerId || null
+    // 视频规格：新项目默认 9:16 竖屏；单集可在 episode.payload.videoSpec 覆盖。
+    // 旧数据不含此字段，回填脚本 scripts/backfill-novel-shot-fields.js 会给旧数据补 16:9。
+    this.videoSpec = data.videoSpec || { aspectRatio: '9:16', resolution: '1080p', fps: 24 }
     this.createdAt = data.createdAt || new Date().toISOString()
     this.updatedAt = data.updatedAt || this.createdAt
   }

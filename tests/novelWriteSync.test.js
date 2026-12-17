@@ -68,4 +68,22 @@ describe('novelWriteSync · PostgreSQL apply 工具', { skip: !DATABASE_URL && '
     const rows = await pool.query('SELECT deleted_at FROM novels WHERE id=$1', [id])
     assert.equal(rows.rows[0].deleted_at, null)
   })
+
+  it('owner 只增不减：已有 owner 不被后续 upsert 覆盖，NULL 行可补写', async () => {
+    const pool = await getPool()
+    const ownerId = `${orgId}-owner`
+    const id2 = `${orgId}-owner-novel`
+    await applyNovelUpsert(pool, { ...doc, id: id2, ownerId }, orgId)
+    assert.equal((await pool.query('SELECT owner_id FROM novels WHERE id=$1', [id2])).rows[0].owner_id, ownerId)
+
+    // 其它调用未带 owner：不得把已有 owner 清空
+    await applyNovelUpsert(pool, { ...doc, id: id2, title: '无 owner 写入' }, orgId)
+    const row = await pool.query('SELECT owner_id, title FROM novels WHERE id=$1', [id2])
+    assert.equal(row.rows[0].owner_id, ownerId)
+    assert.equal(row.rows[0].title, '无 owner 写入')
+
+    // 不同 owner 的写入也不得改写归属
+    await applyNovelUpsert(pool, { ...doc, id: id2, ownerId: `${orgId}-other` }, orgId)
+    assert.equal((await pool.query('SELECT owner_id FROM novels WHERE id=$1', [id2])).rows[0].owner_id, ownerId)
+  })
 })

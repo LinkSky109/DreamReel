@@ -135,6 +135,21 @@ function rowToDoc(row) {
 
 const COLUMN_FIELDS = ['id', 'orgId', 'ownerId', 'title', 'status', 'version', 'createdAt', 'updatedAt', 'deletedAt']
 
+/**
+ * owner 过滤：ownerId 未传（undefined）时不过滤，兼容内部/迁移脚本调用；
+ * 传 null 表示显式查找「无 owner」的历史行（迁移期）；
+ * includeUnowned 为迁移期兼容开关：owner_id 为 NULL 的历史行仍可读。
+ * TODO(待决策)：016 回填完成后是否移除 includeUnowned（见 novelAccess 说明）。
+ */
+function applyOwnerFilter(query, ownerId, includeUnowned = false) {
+  if (ownerId === undefined) return query
+  if (ownerId === null) return query.where('owner_id', 'is', null)
+  if (includeUnowned) {
+    return query.where((eb) => eb.or([eb('owner_id', '=', ownerId), eb('owner_id', 'is', null)]))
+  }
+  return query.where('owner_id', '=', ownerId)
+}
+
 export function toNovelPayload(doc) {
   const payload = { ...doc }
   for (const field of COLUMN_FIELDS) delete payload[field]
@@ -142,21 +157,29 @@ export function toNovelPayload(doc) {
 }
 
 export function createPostgresNovelRepository(db) {
-  const findById = async (id, { orgId = DEFAULT_ORG } = {}) => {
-    const row = await db
+  const findById = async (id, { orgId = DEFAULT_ORG, ownerId, includeUnowned = false } = {}) => {
+    let query = db
       .selectFrom('novels')
       .selectAll()
       .where('id', '=', id)
       .where('org_id', '=', orgId)
       .where('deleted_at', 'is', null)
-      .executeTakeFirst()
+    query = applyOwnerFilter(query, ownerId, includeUnowned)
+    const row = await query.executeTakeFirst()
     return row ? rowToDoc(row) : null
   }
 
   return {
     findById,
 
-    async list({ orgId = DEFAULT_ORG, limit = 50, offset = 0, includeDeleted = false } = {}) {
+    async list({
+      orgId = DEFAULT_ORG,
+      ownerId,
+      includeUnowned = false,
+      limit = 50,
+      offset = 0,
+      includeDeleted = false,
+    } = {}) {
       let query = db
         .selectFrom('novels')
         .selectAll()
@@ -164,6 +187,7 @@ export function createPostgresNovelRepository(db) {
         .orderBy('updated_at', 'desc')
         .limit(limit)
         .offset(offset)
+      query = applyOwnerFilter(query, ownerId, includeUnowned)
       if (!includeDeleted) query = query.where('deleted_at', 'is', null)
       const rows = await query.execute()
       return rows.map(rowToDoc)
@@ -207,7 +231,8 @@ export function createPostgresNovelRepository(db) {
       let query = db
         .updateTable('novels')
         .set({
-          owner_id: merged.ownerId || null,
+          // 只增不减：patch 未提供 owner 时保留库内已有 owner，不被 null 覆盖
+          owner_id: merged.ownerId || current.ownerId || null,
           title: merged.title || '',
           status: merged.status || 'draft',
           payload: JSON.stringify(toNovelPayload(merged)),

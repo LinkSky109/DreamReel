@@ -23,7 +23,10 @@ async function defaultPool() {
   return getPool()
 }
 
-/** 创建小说项目：文件目录 + PostgreSQL 主行（唯一事实源）。 */
+/**
+ * 创建小说项目：文件目录 + PostgreSQL 主行（唯一事实源）。
+ * @param {object} data 项目字段；ownerId 来自请求身份（见 routes/novels.js）
+ */
 export async function createNovelProject(data = {}) {
   if (!data.title) throw new Error('title is required')
   const project = new NovelProject(data)

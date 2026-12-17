@@ -17,16 +17,35 @@ function toApiShape(doc) {
 }
 
 export function createNovelReadService({ getRepo, orgId = 'default', log = logger } = {}) {
-  async function repoList() {
+  /**
+   * owner 过滤语义（见 src/middleware/novelAccess.js）：
+   * - ownerId 未传：内部服务/迁移脚本，按组织读取；
+   * - isOrgAdmin：组织管理员，跳过 owner 过滤；
+   * - 迁移期 owner_id 为 NULL 的历史行保持可读（兼容），TODO(待决策) 回填后是否收紧。
+   */
+  function ownerOptions({ ownerId, isOrgAdmin } = {}) {
+    if (isOrgAdmin || ownerId === undefined) return {}
+    return { ownerId, includeUnowned: true }
+  }
+
+  function visibleToActor(doc, { ownerId, isOrgAdmin } = {}) {
+    if (isOrgAdmin || ownerId === undefined) return true
+    if (!doc.ownerId) return true // 迁移期 NULL 兼容
+    return doc.ownerId === ownerId
+  }
+
+  async function repoList(scope) {
     const repo = await getRepo()
-    const rows = await repo.list({ orgId, limit: 1000 })
-    return rows.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+    const rows = await repo.list({ orgId, limit: 1000, ...ownerOptions(scope) })
+    return rows
+      .filter((row) => visibleToActor(row, scope))
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
   }
 
   return {
-    async list({ requestId } = {}) {
+    async list({ requestId, ...scope } = {}) {
       try {
-        const rows = await repoList()
+        const rows = await repoList(scope)
         return rows.map(toApiShape)
       } catch (error) {
         log.warn('[novel-read] postgres 读取失败', { requestId, message: error.message })
@@ -34,11 +53,13 @@ export function createNovelReadService({ getRepo, orgId = 'default', log = logge
       }
     },
 
-    async get(id, { requestId } = {}) {
+    async get(id, { requestId, ...scope } = {}) {
       try {
         const repo = await getRepo()
-        const doc = await repo.findById(id, { orgId })
+        const doc = await repo.findById(id, { orgId, ...ownerOptions(scope) })
         if (!doc) throw new Error(`Novel project not found: ${id}`)
+        // 防御纵深：仓库过滤之外再校验一次，避免上层忘记传 owner 过滤条件。
+        if (!visibleToActor(doc, scope)) throw new Error(`Novel project not found: ${id}`)
         return toApiShape(doc)
       } catch (error) {
         log.warn('[novel-read] postgres 读取失败', { requestId, id, message: error.message })

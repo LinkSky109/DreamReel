@@ -33,9 +33,20 @@ function memoryHit(key, windowMs) {
 }
 
 async function redisHit(redis, key, windowMs) {
+  // 首次请求用 SET NX PX 原子地写入计数与 TTL（参考 idempotency.js 的 SET NX PX），
+  // 避免 INCR 与 PEXPIRE 之间进程崩溃留下永久计数 key。
+  const created = await redis.set(key, '1', { NX: true, PX: windowMs })
+  if (created) return { count: 1, ttlMs: windowMs, resetAt: Date.now() + windowMs }
+
   const count = await redis.incr(key)
-  if (count === 1) await redis.pExpire(key, windowMs)
-  const ttlMs = Math.max(0, await redis.pTTL(key))
+  let ttlMs = await redis.pTTL(key)
+  if (ttlMs < 0) {
+    // 旧版本遗留的无 TTL key：只补 TTL，不重置计数。
+    // 不能 DEL 后重建，否则调用方可通过消耗配额把窗口清零、绕过限流。
+    await redis.pExpire(key, windowMs)
+    ttlMs = windowMs
+  }
+  ttlMs = Math.max(0, ttlMs)
   return { count, ttlMs, resetAt: Date.now() + ttlMs }
 }
 

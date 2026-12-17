@@ -2,6 +2,8 @@ import { Router } from 'express'
 import { AppError } from '../utils/appError.js'
 import { z } from 'zod'
 import { videoService } from '../services/videoService.js'
+import { listVideoBackends, resolveDefaultVideoBackendId } from '../providers/videoProviderFactory.js'
+import { listKeyframeProviders, resolveDefaultKeyframeProviderId } from '../providers/keyframeProviderFactory.js'
 import { projectService } from '../services/projectService.js'
 import { requireProjectAccess, requireProjectOwnership } from '../middleware/projectAccess.js'
 import { quotaService } from '../services/quotaService.js'
@@ -25,6 +27,32 @@ import {
 import logger from '../utils/logger.js'
 
 const router = Router()
+
+// 首帧生成方式能力与配置状态（前端分镜工作台选择器）
+router.get('/keyframe-backends', (_req, res) => {
+  try {
+    res.json({
+      success: true,
+      data: listKeyframeProviders(),
+      defaultProvider: resolveDefaultKeyframeProviderId(),
+    })
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message })
+  }
+})
+
+// 视频后端能力与配置状态（前端分镜工作台选择器）
+router.get('/backends', (_req, res) => {
+  try {
+    res.json({
+      success: true,
+      data: listVideoBackends(),
+      defaultBackend: resolveDefaultVideoBackendId(),
+    })
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message })
+  }
+})
 
 /**
  * 更新项目中某个镜头的状态

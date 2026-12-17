@@ -75,6 +75,8 @@ describe('项目读取/写入越权', () => {
     ['get', (id) => `/api/projects/${id}/export`],
     ['get', (id) => `/api/projects/${id}/model-config`],
     ['put', (id) => `/api/projects/${id}/model-config`],
+    ['put', (id) => `/api/projects/${id}/shots/order`],
+    ['put', (id) => `/api/projects/${id}/shots/shot-1/duration`],
     ['post', (id) => `/api/gallery/${id}/publish`],
     ['post', (id) => `/api/gallery/${id}/unpublish`],
   ]
@@ -97,6 +99,35 @@ describe('项目读取/写入越权', () => {
   it('不存在的项目返回 404', async () => {
     const res = await request(app).get('/api/projects/not-exist-idor').set(authed(other))
     assert.equal(res.status, 404)
+  })
+
+  it('所有者更新镜头顺序/时长 200', async () => {
+    const order = await request(app)
+      .put(`/api/projects/${project.id}/shots/order`)
+      .set(authed(owner))
+      .send({ shotIds: ['shot-1'] })
+    assert.equal(order.status, 200, JSON.stringify(order.body))
+
+    const duration = await request(app)
+      .put(`/api/projects/${project.id}/shots/shot-1/duration`)
+      .set(authed(owner))
+      .send({ duration: 6 })
+    assert.equal(duration.status, 200, JSON.stringify(duration.body))
+    assert.equal(duration.body.shot.duration, 6)
+  })
+
+  it('镜头排序/时长：不存在的项目返回 404', async () => {
+    const order = await request(app)
+      .put('/api/projects/not-exist-idor/shots/order')
+      .set(authed(owner))
+      .send({ shotIds: ['x'] })
+    assert.equal(order.status, 404, `order expected 404, got ${order.status}`)
+
+    const duration = await request(app)
+      .put('/api/projects/not-exist-idor/shots/shot-1/duration')
+      .set(authed(owner))
+      .send({ duration: 5 })
+    assert.equal(duration.status, 404, `duration expected 404, got ${duration.status}`)
   })
 })
 

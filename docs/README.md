@@ -7,7 +7,7 @@
 
 DreamReel（梦卷）是一个 AI 短片创作平台：从一句话想法到成片输出，覆盖剧本、分镜、生成、配音、字幕全链路。
 
-- **后端**：Node.js >= 20.19 + Express 5（ES Modules），源码在 `src/`
+- **后端**：Node.js >= 22.14 + Express 5（ES Modules），源码在 `src/`
 - **前端**：React 19 + TypeScript + Vite，源码在 `web/`，构建产物输出到 `public/`
 - **存储**：小说域固定 PostgreSQL（Kysely）；用户/项目/社区等未迁移域暂用 JSON（`storage/data/db.json`）
 - **小说剧场**：书名/链接 → TXT 摄取 → 分章 → 分季分集 → 角色/世界观抽取 → 单集剧本/素材生成
