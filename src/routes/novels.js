@@ -115,9 +115,22 @@ import {
 
 const router = Router()
 
-// 小说域归属校验：所有 /:id 子路由统一经过 owner 过滤（IDOR 防护）。
-// 语义见 src/middleware/novelAccess.js；无权访问与他人不存在对外同样是 404。
-router.param('id', requireNovelOwnership())
+// 小说 id 合法性：生成器为 16 位 hex，但历史数据可能含其它安全字符，故只拒绝
+// 明显非法的格式（路径分隔符、空白、超长等），避免把正常 id 误判为 400。
+const NOVEL_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+
+function isWellFormedNovelId(id) {
+  return typeof id === 'string' && NOVEL_ID_PATTERN.test(id)
+}
+
+// 小说域归属校验：所有 /:id 子路由统一经过格式校验 + owner 过滤（IDOR 防护）。
+// 语义见 src/middleware/novelAccess.js：非法格式 400；不存在/无权访问均为 404。
+router.param('id', (req, res, next, id) => {
+  if (!isWellFormedNovelId(id)) {
+    return res.status(400).json({ success: false, error: '小说 id 格式非法' })
+  }
+  return requireNovelOwnership()(req, res, next, id)
+})
 
 function statusFor(error) {
   if (/not found/i.test(error.message)) return 404
@@ -202,6 +215,8 @@ router.delete('/:id', requirePermission(PERMISSIONS.NOVEL_DELETE), async (req, r
 
 // 项目详情（含审核统计）
 router.get('/:id', async (req, res) => {
+  // 守卫已加载：不存在时 req.novel 为空（无权访问会在此之前 404）
+  if (!req.novel) return res.status(404).json({ success: false, error: '小说不存在' })
   try {
     // owner 过滤已由 router.param('id', requireNovelOwnership()) 完成，这里复用其加载结果
     const project = req.novel

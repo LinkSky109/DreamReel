@@ -98,6 +98,18 @@ describe('小说路由 owner 隔离（IDOR）', () => {
     assert.equal(res.body.success, false)
   })
 
+  it('不存在的 id 返回 404（不是 400）', async () => {
+    const res = await request(app).get('/api/novels/0123456789abcdef').set(authed(userA.token))
+    assert.equal(res.status, 404, JSON.stringify(res.body))
+    assert.equal(res.body.success, false)
+  })
+
+  it('非法格式的 id 返回 400', async () => {
+    const res = await request(app).get('/api/novels/bad.id%20x').set(authed(userA.token))
+    assert.equal(res.status, 400, JSON.stringify(res.body))
+    assert.equal(res.body.success, false)
+  })
+
   it('写他人小说返回 404 且不生效', async () => {
     const res = await request(app)
       .put(`/api/novels/${novelB.id}/style`)
