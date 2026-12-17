@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from '../../../lib/api'
+import { api, request } from '../../../lib/api'
 import { useLang } from '../../../lib/i18n'
 import { showToast } from '../../../lib/toast'
 import { Icon } from '../../../components/Icon'
@@ -32,6 +32,20 @@ type ConfirmAction =
   | { kind: 'generate-one'; shotId: string }
   | { kind: 'generate-batch'; shotIds: string[] }
   | { kind: 'delete'; shotIds: string[] }
+
+/** 生成任务轮询：任务进入终态后刷新分镜，以服务端回写结果驱动镜头状态。 */
+const JOB_POLL_INTERVAL_MS = 5000
+const TERMINAL_JOB_STATUSES = new Set(['succeeded', 'failed', 'canceled'])
+
+interface ActiveJob {
+  id: string
+  shotIds: string[]
+}
+
+interface JobSnapshot {
+  status?: string
+  errorMessage?: string | null
+}
 
 function useMediaQuery(query: string) {
   const [matches, setMatches] = useState(() => window.matchMedia(query).matches)
@@ -102,6 +116,7 @@ export function StoryboardPage() {
   const [compilingShot, setCompilingShot] = useState<string | null>(null)
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null)
   const [saveState, setSaveState] = useState<ShotSaveState>('idle')
+  const [activeJobs, setActiveJobs] = useState<ActiveJob[]>([])
 
   const novelQuery = useQuery({
     queryKey: ['novel', id],
@@ -154,7 +169,9 @@ export function StoryboardPage() {
     | undefined
   const episodeNo = episodeMeta?.episodeNo ?? 1
   const targetSeconds = episodeMeta?.targetSeconds ?? 90
-  const aspectRatio = episodeMeta?.videoSpec?.aspectRatio ?? '9:16'
+  // 画幅单一来源：集级 videoSpec 缺失时回退项目级（后端 resolveVideoSpec 同优先级）
+  const aspectRatio =
+    episodeMeta?.videoSpec?.aspectRatio ?? novelQuery.data?.videoSpec?.aspectRatio ?? '9:16'
   const assets = useMemo(() => assetsQuery.data?.assets ?? [], [assetsQuery.data])
   const characters = useMemo(() => charactersQuery.data ?? [], [charactersQuery.data])
   const backends = normalizeBackends(backendsQuery.data)
@@ -251,6 +268,56 @@ export function StoryboardPage() {
 
   const refreshShots = async () => {
     await queryClient.invalidateQueries({ queryKey: ['novel-shots', id, eid] })
+  }
+
+  useEffect(() => {
+    if (!activeJobs.length) return
+    let disposed = false
+
+    const poll = async () => {
+      const settled: { jobId: string; status: string; errorMessage?: string | null }[] = []
+      for (const job of activeJobs) {
+        try {
+          const snapshot = await request<JobSnapshot>(`/video/jobs/${job.id}`)
+          const status = snapshot?.status ?? ''
+          if (TERMINAL_JOB_STATUSES.has(status)) {
+            settled.push({ jobId: job.id, status, errorMessage: snapshot?.errorMessage })
+          }
+        } catch {
+          // 任务已被清理或查询失败：停止轮询该任务，避免无限请求
+          settled.push({ jobId: job.id, status: 'unknown' })
+        }
+      }
+      if (disposed || !settled.length) return
+      const settledIds = new Set(settled.map((item) => item.jobId))
+      setActiveJobs((current) => current.filter((job) => !settledIds.has(job.id)))
+      const failed = settled.find((item) => item.status === 'failed')
+      const canceled = settled.find((item) => item.status === 'canceled')
+      if (failed) {
+        showToast(failed.errorMessage || t('生成失败', 'Generation failed'), 'error')
+      } else if (canceled) {
+        showToast(t('生成已取消', 'Generation canceled'), 'info')
+      } else {
+        showToast(t('生成完成', 'Generation finished'), 'success')
+      }
+      await refreshShots()
+    }
+
+    void poll()
+    const timer = window.setInterval(() => void poll(), JOB_POLL_INTERVAL_MS)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+    }
+    // 只按任务集合重跑；refreshShots/t 每次渲染都会重建，闭包内使用最新值即可
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeJobs])
+
+  const trackJob = (jobId: string | undefined, shotIds: string[]) => {
+    if (!jobId) return
+    setActiveJobs((current) =>
+      current.some((job) => job.id === jobId) ? current : [...current, { id: jobId, shotIds }]
+    )
   }
 
   const runAction = async (key: string, action: () => Promise<string>) => {
@@ -372,13 +439,14 @@ export function StoryboardPage() {
     setBusyAction('confirm')
     try {
       if (action.kind === 'generate-one') {
-        await api.generateShot(id, eid, action.shotId, {
+        const result = await api.generateShot(id, eid, action.shotId, {
           backend: backendId,
           aspectRatio,
           usePrevFrame: Boolean(
             shots.find((shot) => shot.id === action.shotId)?.continuity?.carryLastFrame
           ),
         })
+        trackJob(result.jobId, [action.shotId])
         setShots((current) =>
           current.map((shot) =>
             shot.id === action.shotId ? { ...shot, status: 'generating' } : shot
@@ -386,11 +454,12 @@ export function StoryboardPage() {
         )
         showToast(t('单镜生成任务已提交', 'Shot generation queued'), 'success')
       } else if (action.kind === 'generate-batch') {
-        await api.generateShotBatch(id, eid, {
+        const result = await api.generateShotBatch(id, eid, {
           backend: backendId,
           shotIds: action.shotIds,
           onlyMissing: false,
         })
+        trackJob(result.jobId, result.shotIds ?? action.shotIds)
         setShots((current) =>
           current.map((shot) =>
             action.shotIds.includes(shot.id) ? { ...shot, status: 'generating' } : shot

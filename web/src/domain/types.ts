@@ -1105,6 +1105,23 @@ export interface NovelVideoSpec {
   fps: number
 }
 
+/** 写接口入参：项目级必须给比例；集级可只给部分字段（后端与现有覆盖合并）。 */
+export interface NovelVideoSpecInput {
+  aspectRatio: NovelVideoAspectRatio
+  resolution?: string
+  fps?: number
+}
+
+/** 解析后的生效规格（后端 resolveVideoSpec 返回值）。 */
+export interface ResolvedVideoSpec {
+  aspectRatio: string
+  resolution: string
+  fps: number
+  orientation: 'portrait' | 'landscape'
+  width: number
+  height: number
+}
+
 export type NovelVideoBackendId = 'mock' | 'comfyui' | 'film-service' | 'seedance' | 'seedance-remote'
 export type NovelKeyframeProviderId = 'auto' | 'ark-seedream' | 'comfyui' | 'reference'
 

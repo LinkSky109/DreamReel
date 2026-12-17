@@ -471,7 +471,7 @@ ALTER TABLE video_jobs ADD COLUMN model text;
 -- shot_ids 复用；project_id 对小说域可为空
 ```
 
-或者新建 `novel_shot_jobs`。**推荐扩展 `video_jobs`**，复用租约、取消、恢复、进度能力；需要迁移 `016_video_jobs_novel_scope.sql`。
+或者新建 `novel_shot_jobs`。**推荐扩展 `video_jobs`**，复用租约、取消、恢复、进度能力；需要迁移 `017_video_jobs_novel_scope.sql`。
 
 Worker 分支：
 
@@ -1073,7 +1073,7 @@ PUT    /api/novels/:id/episodes/:eid/shots/:shotId/version  // { versionIndex }
 
 ### Phase 5：逐镜原生视频（2–3 天）
 
-- `video_jobs` 扩展 novel scope + 迁移 016。
+- `video_jobs` 扩展 novel scope + 迁移 017。
 - worker 逐镜生成、回写、版本、取消、恢复。
 - 前端生成 Tab + 批量生成。
 

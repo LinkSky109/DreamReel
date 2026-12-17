@@ -108,7 +108,7 @@ export function buildFilmJobSpec(req = {}, opts = {}) {
   }
 
   const orientation =
-    req.orientation || aspectToOrientation(shots[0]?.aspectRatio || '16:9')
+    req.orientation || aspectToOrientation(shots[0]?.aspectRatio || '9:16')
   if (!VALID_ORIENTATIONS.includes(orientation)) {
     throw new VideoBackendError('invalid_orientation', `orientation 必须是 landscape / portrait，收到 ${orientation}`)
   }

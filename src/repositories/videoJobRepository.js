@@ -14,6 +14,13 @@ function mapRow(row) {
     id: row.id,
     userId: row.user_id,
     projectId: row.project_id,
+    scope: row.scope || 'project',
+    novelId: row.novel_id || null,
+    episodeId: row.episode_id || null,
+    aspectRatio: row.aspect_ratio || null,
+    resolution: row.resolution || null,
+    provider: row.provider || null,
+    model: row.model || null,
     type: row.type,
     status: row.status,
     shotIds: Array.isArray(row.shot_ids) ? row.shot_ids : [],
@@ -44,22 +51,50 @@ export function isTerminalStatus(status) {
 export function createVideoJobRepository(pool = getPool()) {
   async function create({
     userId,
-    projectId,
+    projectId = null,
+    scope = 'project',
+    novelId = null,
+    episodeId = null,
     type = 'video_batch',
     shotIds = [],
     styleId = null,
     idempotencyKey = null,
     total = shotIds.length,
     maxAttempts = 3,
+    aspectRatio = null,
+    resolution = null,
+    provider = null,
+    model = null,
     payload = {},
   }) {
+    if (scope === 'project' && !projectId) throw new Error('项目域任务必须提供 projectId')
+    if (scope === 'novel' && !novelId) throw new Error('小说域任务必须提供 novelId')
     const id = generateId()
     const { rows } = await pool.query(
       `INSERT INTO video_jobs
-         (id, user_id, project_id, type, shot_ids, style_id, idempotency_key, total, max_attempts, payload)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10::jsonb)
+         (id, user_id, project_id, scope, novel_id, episode_id, aspect_ratio, resolution,
+          provider, model, type, shot_ids, style_id, idempotency_key, total, max_attempts, payload)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17::jsonb)
        RETURNING *`,
-      [id, userId, projectId, type, JSON.stringify(shotIds), styleId, idempotencyKey, total, maxAttempts, JSON.stringify(payload)]
+      [
+        id,
+        userId,
+        projectId,
+        scope,
+        novelId,
+        episodeId,
+        aspectRatio,
+        resolution,
+        provider,
+        model,
+        type,
+        JSON.stringify(shotIds),
+        styleId,
+        idempotencyKey,
+        total,
+        maxAttempts,
+        JSON.stringify(payload),
+      ]
     )
     return mapRow(rows[0])
   }
@@ -86,12 +121,24 @@ export function createVideoJobRepository(pool = getPool()) {
     return rows.map(mapRow)
   }
 
+  /** 小说域任务列表；可按集过滤。 */
+  async function listByNovel(novelId, { episodeId = null, limit = 20 } = {}) {
+    const { rows } = await pool.query(
+      `SELECT * FROM video_jobs
+       WHERE scope = 'novel' AND novel_id = $1 AND ($2::text IS NULL OR episode_id = $2)
+       ORDER BY created_at DESC LIMIT $3`,
+      [novelId, episodeId, Math.max(1, Math.min(100, limit))]
+    )
+    return rows.map(mapRow)
+  }
+
   /** 原子领取一个 queued 任务，写入租约。 */
-  async function claimNext(workerId, leaseMs) {
+  async function claimNext(workerId, leaseMs, { scope = null } = {}) {
     const { rows } = await pool.query(
       `WITH next AS (
          SELECT id FROM video_jobs
          WHERE status = 'queued' AND cancel_requested = false
+           AND ($3::text IS NULL OR scope = $3)
          ORDER BY created_at
          LIMIT 1
          FOR UPDATE SKIP LOCKED
@@ -106,7 +153,7 @@ export function createVideoJobRepository(pool = getPool()) {
        FROM next
        WHERE j.id = next.id
        RETURNING j.*`,
-      [workerId, leaseMs]
+      [workerId, leaseMs, scope]
     )
     if (!rows[0]) return null
     return mapRow(rows[0])
@@ -211,6 +258,7 @@ export function createVideoJobRepository(pool = getPool()) {
     findById,
     findByIdempotencyKey,
     listByProject,
+    listByNovel,
     claimNext,
     heartbeat,
     updateProgress,

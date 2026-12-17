@@ -27,7 +27,7 @@ import {
 } from '../services/seriesPlannerService.js'
 import { generateEpisodeScript, getEpisodeScript } from '../services/episodeScriptService.js'
 import { getOrGenerateOutline } from '../services/episodeOutlineService.js'
-import { getEpisode } from '../services/novelEpisodeStore.js'
+import { getEpisode, updateEpisode } from '../services/novelEpisodeStore.js'
 import { generateEpisodeAssets, getEpisodeAssets } from '../services/episodeAssetService.js'
 import { composeEpisode } from '../services/episodeComposeService.js'
 import { buildManifest, syncToQuark, syncToWebdav, syncNovel, getLedger, getSyncState, resolveScope, SYNC_SCOPES } from '../services/novelSyncService.js'
@@ -52,7 +52,8 @@ import { resolveLLMPreference, getLLMProviderByPref, getAvailableProviders as ge
 import { createAsset, updateAsset, deleteAsset, generateAssetImage, suggestAssets, assetStats, assetStatsFromRows, bulkGenerateImages, normalizeAssets } from '../services/novelAssetService.js'
 import { beginRun, cancelRun, isCancelled, finishRun, getRunStatus } from '../services/bulkControl.js'
 import { validateBody, validateQuery } from '../middleware/validate.js'
-import { novelCreateSchema, novelStyleSchema } from '../contracts/novels.js'
+import { novelCreateSchema, novelStyleSchema, novelVideoSpecSchema, episodeVideoSpecSchema } from '../contracts/novels.js'
+import { resolveVideoSpec } from '../services/videoSpec.js'
 import { requireLlmQuota } from '../middleware/quotaGuard.js'
 import { bulkGenerateAssetsSchema } from '../contracts/assets.js'
 import {
@@ -360,6 +361,24 @@ router.put('/:id/style', validateBody(novelStyleSchema), async (req, res) => {
       style: { scope: 'book', name: style.name || '', description: style.description || '' },
     })
     res.json({ success: true, data: project })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 项目级视频规格：画幅/分辨率的单一来源（集/镜头可向下覆盖）
+router.put('/:id/video-spec', validateBody(novelVideoSpecSchema), async (req, res) => {
+  try {
+    const body = req.validated.body
+    const project = await getNovelProjectAsync(req.params.id)
+    const current = project.videoSpec || {}
+    const videoSpec = {
+      aspectRatio: body.aspectRatio,
+      resolution: body.resolution ?? current.resolution ?? '1080p',
+      fps: body.fps ?? current.fps ?? 24,
+    }
+    const updated = await updateNovelProject(req.params.id, { videoSpec })
+    res.json({ success: true, data: resolveVideoSpec({ project: updated }) })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
   }
@@ -1231,7 +1250,10 @@ router.post('/:id/episodes/:eid/shots/validate', validateBody(shotValidateSchema
 // 单镜/批量生成（异步）
 router.post('/:id/episodes/:eid/shots/:shotId/generate', validateBody(shotGenerateSchema), async (req, res) => {
   try {
-    const data = await generateNovelShot(req.params.id, req.params.eid, req.params.shotId, bodyOf(req))
+    const data = await generateNovelShot(req.params.id, req.params.eid, req.params.shotId, {
+      ...bodyOf(req),
+      userId: req.userId,
+    })
     res.status(202).json({ success: true, data })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
@@ -1240,7 +1262,10 @@ router.post('/:id/episodes/:eid/shots/:shotId/generate', validateBody(shotGenera
 
 router.post('/:id/episodes/:eid/shots/generate-batch', validateBody(shotGenerateBatchSchema), async (req, res) => {
   try {
-    const data = await generateNovelShotBatch(req.params.id, req.params.eid, bodyOf(req))
+    const data = await generateNovelShotBatch(req.params.id, req.params.eid, {
+      ...bodyOf(req),
+      userId: req.userId,
+    })
     res.status(202).json({ success: true, data })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
@@ -1295,6 +1320,37 @@ router.post('/:id/episodes/:eid/shots/:shotId/keyframe', async (req, res) => {
 router.put('/:id/episodes/:eid/video-backend', validateBody(videoBackendUpdateSchema), async (req, res) => {
   try {
     res.json({ success: true, data: await setNovelEpisodeVideoBackend(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 集级视频规格覆盖：{ videoSpec: null } 清除覆盖，回退项目级
+router.put('/:id/episodes/:eid/video-spec', validateBody(episodeVideoSpecSchema), async (req, res) => {
+  try {
+    const novelId = req.params.id
+    const body = req.validated.body
+    const project = await getNovelProjectAsync(novelId)
+    const episode = await getEpisode(novelId, req.params.eid)
+    if (!episode || episode.novelId !== novelId) throw new Error(`episode not found: ${req.params.eid}`)
+    const incoming = { ...(body.videoSpec || {}) }
+    for (const field of ['aspectRatio', 'resolution', 'fps']) {
+      if (body[field] !== undefined) incoming[field] = body[field]
+    }
+    const next =
+      body.videoSpec === null
+        ? null
+        : { ...(episode.payload?.videoSpec || episode.videoSpec || {}), ...incoming }
+    const patched = { ...episode, payload: { ...(episode.payload || {}) } }
+    if (next) {
+      patched.videoSpec = next
+      patched.payload.videoSpec = next
+    } else {
+      delete patched.videoSpec
+      delete patched.payload.videoSpec
+    }
+    await updateEpisode(novelId, patched)
+    res.json({ success: true, data: resolveVideoSpec({ project, episode: patched }) })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
   }

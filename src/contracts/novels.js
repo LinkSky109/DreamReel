@@ -141,11 +141,41 @@ const resourceId = z.string().trim().min(1).max(128)
  */
 const referenceUrl = z.string().trim().min(1).max(10_000_000)
 
-/** 视频规格：小说级 novels.payload.videoSpec，单集可覆盖 episode.payload.videoSpec（新项目默认 9:16） */
+/**
+ * 视频规格：小说级 novels.payload.videoSpec，单集可覆盖 episode.payload.videoSpec（新项目默认 9:16）。
+ * 解析优先级与尺寸换算统一走 src/services/videoSpec.js。
+ */
 export const videoSpecSchema = z.object({
   aspectRatio: z.enum(NOVEL_VIDEO_ASPECT_RATIOS).default('9:16'),
   resolution: z.string().trim().min(1).max(32).default('1080p'),
   fps: z.coerce.number().int().min(1).max(120).default(24),
+})
+
+/** PUT /api/novels/:id/video-spec：项目级画幅/分辨率（整体替换） */
+export const novelVideoSpecSchema = z.object({
+  aspectRatio: z.enum(NOVEL_VIDEO_ASPECT_RATIOS),
+  resolution: z.string().trim().min(1).max(32).optional(),
+  fps: z.coerce.number().int().min(1).max(120).optional(),
+})
+
+/**
+ * PUT /api/novels/:id/episodes/:eid/video-spec：集级覆盖。
+ * 显式传 `{ videoSpec: null }` 清除集级覆盖，回退到项目级。
+ */
+export const episodeVideoSpecSchema = z.object({
+  aspectRatio: z.enum(NOVEL_VIDEO_ASPECT_RATIOS).optional(),
+  resolution: z.string().trim().min(1).max(32).optional(),
+  fps: z.coerce.number().int().min(1).max(120).optional(),
+  videoSpec: z
+    .union([
+      z.object({
+        aspectRatio: z.enum(NOVEL_VIDEO_ASPECT_RATIOS),
+        resolution: z.string().trim().min(1).max(32).optional(),
+        fps: z.coerce.number().int().min(1).max(120).optional(),
+      }),
+      z.null(),
+    ])
+    .optional(),
 })
 
 /** 分镜出场人物 */

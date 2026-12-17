@@ -6,6 +6,7 @@ import { getEpisode, updateEpisode } from './novelEpisodeStore.js'
 import { novelDir } from './novelProjectService.js'
 import { generateEpisodeScript } from './episodeScriptService.js'
 import { getNovelProjectAsync, listCharactersAsync } from './novelAsyncReadService.js'
+import { resolveVideoSpec } from './videoSpec.js'
 
 /**
  * 单集"外部生成"交接（Sprint 24 / 视频 plan 受限时的替代流程）
@@ -25,7 +26,7 @@ function handoffRoot(novelId) {
   return path.join(novelDir(novelId), 'handoff')
 }
 
-function buildPrompt(project, episode) {
+function buildPrompt(project, episode, spec) {
   const style = project.style || {}
   const shots = (episode.screenplay?.shots || [])
     .map((s) => `#${s.index}（${s.duration}s）画面：${s.description || ''}${s.dialogue ? '｜台词：' + s.dialogue : ''}`)
@@ -35,7 +36,7 @@ function buildPrompt(project, episode) {
     `作品：${project.title || ''}${project.author ? ' / ' + project.author : ''}`,
     `集：${episode.title || episode.id}（第 ${episode.episodeNo} 集）`,
     `风格：${style.name || ''}｜画面：${style.visual || ''}｜叙事：${style.narration || ''}｜配乐：${style.music || ''}`,
-    `目标时长：${episode.targetSeconds || 90} 秒（成片）｜比例 16:9｜分辨率 1080p`,
+    `目标时长：${episode.targetSeconds || 90} 秒（成片）｜比例 ${spec.aspectRatio}｜分辨率 ${spec.resolution}｜帧率 ${spec.fps}fps`,
     ``,
     `分镜：`,
     shots || '（无分镜，按原文情节自拟）',
@@ -53,10 +54,13 @@ export async function exportHandoff(novelId, episodeId, opts = {}) {
     episode = await generateEpisodeScript(novelId, episodeId, {})
   }
 
+  // 画幅/分辨率单一来源：镜头 → 集级 → 项目级 → 默认（旧数据 16:9）
+  const resolved = resolveVideoSpec({ project, episode })
+
   const dir = path.join(handoffRoot(novelId), episodeId)
   fs.mkdirSync(path.join(dir, 'refs'), { recursive: true })
 
-  const prompt = buildPrompt(project, episode)
+  const prompt = buildPrompt(project, episode, resolved)
   fs.writeFileSync(path.join(dir, 'prompt.txt'), prompt)
 
   const returnTo = `storage/videos/novels/${novelId}/${episodeId}.mp4`
@@ -65,8 +69,12 @@ export async function exportHandoff(novelId, episodeId, opts = {}) {
     title: episode.title,
     episodeNo: episode.episodeNo,
     duration: episode.targetSeconds || 90,
-    ratio: '16:9',
-    resolution: '1080p',
+    ratio: resolved.aspectRatio,
+    resolution: resolved.resolution,
+    fps: resolved.fps,
+    width: resolved.width,
+    height: resolved.height,
+    orientation: resolved.orientation,
     modelHint: opts.modelHint || 'doubao-seedance-2.5',
     shots: (episode.screenplay?.shots || []).map((s) => ({
       index: s.index,

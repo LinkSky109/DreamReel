@@ -14,6 +14,7 @@ import { ensureVoiceMap, voiceFor } from './voiceService.js'
 import { resourceIdFor } from './voiceLibraryService.js'
 import { buildAppearanceDirective } from './characterGrowthService.js'
 import { getNovelProjectAsync, listCharactersAsync } from './novelAsyncReadService.js'
+import { resolveVideoSpec } from './videoSpec.js'
 
 const execFileAsync = promisify(execFile)
 const TMP_DIR = path.join(path.resolve(config.storage.path), 'temp')
@@ -203,6 +204,8 @@ export async function generateEpisodeAssets(novelId, episodeId, opts = {}) {
   assertEditable(project, 'assets')
   let episode = await getEpisode(novelId, episodeId)
   if (!episode || episode.novelId !== novelId) throw new Error(`episode not found: ${episodeId}`)
+  // 画幅/分辨率单一来源：镜头 → 集级 → 项目级 → 默认（旧数据 16:9）；opts 仍优先
+  const spec = resolveVideoSpec({ project, episode })
 
   if (!episode.screenplay) {
     episode = await generateEpisodeScript(novelId, episodeId, { provider: opts.scriptProvider })
@@ -219,9 +222,9 @@ export async function generateEpisodeAssets(novelId, episodeId, opts = {}) {
       const prompt = await buildVideoPrompt(project, episode, novelId)
       await imgProvider.generateImage({
         prompt,
-        width: 1024,
-        height: 576,
-        aspectRatio: '16:9',
+        width: spec.width,
+        height: spec.height,
+        aspectRatio: spec.aspectRatio,
         outputPath,
       })
       assets.image = {
@@ -283,8 +286,8 @@ export async function generateEpisodeAssets(novelId, episodeId, opts = {}) {
       const { taskId } = await videoProvider.generateVideo({
         prompt,
         duration: opts.duration || 5,
-        resolution: opts.resolution || process.env.VIDEO_RESOLUTION || '480p',
-        aspectRatio: opts.aspectRatio || '16:9',
+        resolution: opts.resolution || process.env.VIDEO_RESOLUTION || spec.resolution,
+        aspectRatio: opts.aspectRatio || spec.aspectRatio,
       })
       const status = await pollTask(videoProvider, taskId, { timeoutMs: opts.videoTimeoutMs || 1800000 })
       const dest = path.join(MEDIA.videos, novelId, `${episodeId}.mp4`)

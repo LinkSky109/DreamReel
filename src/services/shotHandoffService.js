@@ -10,6 +10,7 @@ import { ASSET_CATEGORY_LABELS } from '../models/NovelAssetImage.js'
 import { buildAppearanceDirective } from './characterGrowthService.js'
 import { getNovelProjectAsync, listAssetsAsync, listCharactersAsync, listEntitiesAsync } from './novelAsyncReadService.js'
 import { resolveShotReferences } from './shotReferenceResolver.js'
+import { resolveVideoSpec } from './videoSpec.js'
 
 /**
  * 分镜级「外部生成」交接（Sprint 29）
@@ -54,11 +55,11 @@ function buildShotPrompt(project, shot, appearanceText = '') {
     .slice(0, 1200)
 }
 
-function buildStoryboard(project, episode, shots) {
+function buildStoryboard(project, episode, shots, spec) {
   const lines = [
     `# 分镜表 · ${project.title || ''} · 第 ${episode.episodeNo} 集 ${episode.title || ''}`,
     ``,
-    `目标时长 ${episode.targetSeconds || 90}s ｜ 比例 16:9 ｜ ${shots.length} 个分镜`,
+    `目标时长 ${episode.targetSeconds || 90}s ｜ 比例 ${spec.aspectRatio} ｜ 分辨率 ${spec.resolution} ｜ ${spec.fps}fps ｜ ${shots.length} 个分镜`,
     ``,
     `| 分镜 | 时长(s) | 提示词 | 台词 | 参考图 | 输出文件 |`,
     `|---|---|---|---|---|---|`,
@@ -87,6 +88,12 @@ export async function exportShotHandoff(novelId, episodeId, opts = {}) {
   if (!episode.screenplay) {
     episode = await generateEpisodeScript(novelId, episodeId, { provider: opts.scriptProvider })
   }
+  // 画幅/分辨率单一来源：镜头 → 集级 → 项目级 → 默认（旧数据 16:9）；opts.resolution 仍可覆盖
+  const spec = resolveVideoSpec({
+    project,
+    episode,
+    fallback: opts.resolution ? { resolution: opts.resolution } : undefined,
+  })
 
   const dir = handoffDir(novelId, episodeId)
   const refsDir = path.join(dir, 'refs')
@@ -146,14 +153,18 @@ export async function exportShotHandoff(novelId, episodeId, opts = {}) {
     episodeNo: episode.episodeNo,
     episodeTitle: episode.title || '',
     targetSeconds: episode.targetSeconds || 90,
-    ratio: '16:9',
-    resolution: opts.resolution || '1080p',
+    ratio: spec.aspectRatio,
+    resolution: spec.resolution,
+    fps: spec.fps,
+    width: spec.width,
+    height: spec.height,
+    orientation: spec.orientation,
     style: project.style || {},
     shots,
     generatedAt: new Date().toISOString(),
   }
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2))
-  fs.writeFileSync(path.join(dir, 'storyboard.md'), buildStoryboard(project, episode, shots))
+  fs.writeFileSync(path.join(dir, 'storyboard.md'), buildStoryboard(project, episode, shots, spec))
   fs.writeFileSync(
     path.join(dir, 'prompt.txt'),
     [`【小说剧场·分镜生成】`, `${project.title || ''} · 第 ${episode.episodeNo} 集 ${episode.title || ''}`, `分镜数 ${shots.length}，详见 manifest.json / storyboard.md`].join('\n')

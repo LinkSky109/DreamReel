@@ -33,6 +33,7 @@ const listShotVersions = vi.fn()
 const switchShotVersion = vi.fn()
 const setEpisodeVideoBackend = vi.fn()
 const setEpisodeShotRefs = vi.fn()
+const getVideoJob = vi.fn()
 
 vi.mock('../../../lib/api', () => ({
   api: {
@@ -89,6 +90,7 @@ vi.mock('../../../lib/api', () => ({
       references?: Record<string, unknown>[]
     ) => setEpisodeShotRefs(id, eid, index, referenceImages, references),
   },
+  request: (path: string) => getVideoJob(path),
 }))
 
 vi.mock('../../../components/AuthImage', () => ({
@@ -262,6 +264,7 @@ describe('StoryboardPage', () => {
     validateShots.mockResolvedValue({ valid: true })
     generateShot.mockResolvedValue({ jobId: 'j1' })
     generateShotBatch.mockResolvedValue({ jobId: 'j2', queued: 2 })
+    getVideoJob.mockResolvedValue({ status: 'queued' })
     listShotVersions.mockResolvedValue({ versions: [] })
     switchShotVersion.mockResolvedValue({})
     setEpisodeVideoBackend.mockResolvedValue({})
@@ -351,6 +354,17 @@ describe('StoryboardPage', () => {
         force: true,
       })
     )
+  })
+
+  it('生成任务完成后按 jobId 轮询结果并刷新分镜', async () => {
+    getVideoJob.mockResolvedValue({ status: 'succeeded' })
+    const user = userEvent.setup()
+    renderPage()
+    const firstRow = (await screen.findByLabelText('第 1 镜')).closest('tr') as HTMLElement
+    await user.click(within(firstRow).getByRole('button', { name: '生成' }))
+    const dialog = await screen.findByRole('dialog', { name: '确认生成' })
+    await user.click(within(dialog).getByRole('button', { name: '确认生成' }))
+    await waitFor(() => expect(getVideoJob).toHaveBeenCalledWith('/video/jobs/j1'), { timeout: 8000 })
   })
 
   it('锁定镜头禁用生成，未锁定镜头生成前需确认', async () => {

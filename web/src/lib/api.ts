@@ -73,6 +73,8 @@ import type {
   NovelSyncScope,
   NovelVoiceAssignment,
   NovelVoicePreview,
+  NovelVideoSpecInput,
+  ResolvedVideoSpec,
   NovelWorldEntity,
   NovelWorldRelation,
   NovelWorldSet,
@@ -543,6 +545,13 @@ export const api = {
   deleteNovel: (id: string) =>
     requestData<{ deleted?: boolean }>(`/novels/${id}`, { method: 'DELETE' }),
   getNovel: (id: string) => requestData<NovelDetail>(`/novels/${id}`),
+  setNovelVideoSpec: (id: string, body: NovelVideoSpecInput) =>
+    requestData<ResolvedVideoSpec>(`/novels/${id}/video-spec`, { method: 'PUT', body }),
+  setEpisodeVideoSpec: (id: string, eid: string, body: NovelVideoSpecInput | { videoSpec: null }) =>
+    requestData<ResolvedVideoSpec>(`/novels/${id}/episodes/${eid}/video-spec`, {
+      method: 'PUT',
+      body,
+    }),
   getNovelChunks: (id: string, meta = false) =>
     requestData<NovelChunk[]>(`/novels/${id}/chunks${meta ? '?meta=1' : ''}`),
   getNovelChunk: (id: string, chunkId: string) =>

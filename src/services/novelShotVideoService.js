@@ -8,6 +8,7 @@ import {
   durationToFrames,
 } from '../providers/videoBackend.js'
 import { getVideoBackend } from '../providers/videoProviderFactory.js'
+import { resolveVideoSpec } from './videoSpec.js'
 
 /**
  * 小说逐镜视频编排服务（Phase 5 骨架）。
@@ -148,15 +149,20 @@ function normalizeReference(ref) {
 /**
  * 把一组分镜 + 集上下文编译成归一化请求（后端无关；film service 消费其 keyframe/frames/motion）。
  *
- * @param {Object} episode { id, novelId, episodeNo, payload?.videoSpec?, screenplay.shots }
+ * @param {Object} episode { id, novelId, episodeNo, payload?.videoSpec?, videoSpec?, screenplay.shots }
  * @param {Array} shots
  * @param {import('../providers/videoBackend.js').VideoBackend} backend
  * @param {number} partIndex 1-based
+ * @param {Object} [jobSpec] 任务级画幅/分辨率（video_jobs.aspect_ratio/resolution 或 payload.videoSpec）
  * @returns {import('../providers/videoBackend.js').NormalizedVideoRequest}
  */
-export function buildFilmJobRequest(episode, shots, backend, partIndex) {
+export function buildFilmJobRequest(episode, shots, backend, partIndex, jobSpec = null) {
   const caps = backend.capabilities()
-  const videoSpec = episode.payload?.videoSpec || episode.videoSpec || {}
+  // 优先级：episode 级 videoSpec → 任务上的 videoSpec/画幅/分辨率 → 默认
+  const videoSpec = resolveVideoSpec({
+    episode,
+    fallback: jobSpec || undefined,
+  })
   const isFilm = caps.kind === 'multi-shot-film'
   // film-service 以 take 为单位；直接调用方可能传未拆分的叙事镜头
   const sourceShots = isFilm
@@ -242,11 +248,12 @@ export function createNovelShotVideoService({
    * @param {Object} episode
    * @param {{
    *   backendId?: string,
-   *   isCancelled?: ()=>boolean,
+   *   isCancelled?: ()=>boolean|Promise<boolean>,
    *   onProgress?: (event:{part:number, remoteId:string|null, state:string, shots:number})=>void,
    *   onError?: (error:Error, entry:Object)=>void,
+   *   onShotComplete?: (entry:Object)=>void|Promise<void>,
    *   pollIntervalMs?: number,
-   *   outputPathFor?: (part:number)=>string,
+   *   outputPathFor?: (part:number, context:{group:Object, isFilm:boolean})=>string,
    * }} [opts]
    * @returns {Promise<{backendId:string, groups:Array, succeeded:number, failed:number, total:number}>}
    */
@@ -255,35 +262,53 @@ export function createNovelShotVideoService({
       opts.backendId || episode.payload?.videoBackend || episode.videoBackend || defaultBackendId()
     const backend = resolveBackend(backendId)
     const caps = backend.capabilities()
+    const isFilm = caps.kind === 'multi-shot-film'
+    // worker 从任务行带来的画幅/分辨率：episode 未配置时作为兜底（episode 级仍优先）
+    const jobSpec = {
+      ...(opts.videoSpec && typeof opts.videoSpec === 'object' ? opts.videoSpec : {}),
+      ...(opts.aspectRatio ? { aspectRatio: opts.aspectRatio } : {}),
+      ...(opts.resolution ? { resolution: opts.resolution } : {}),
+    }
     const shots = Array.isArray(episode.screenplay?.shots) ? episode.screenplay.shots : []
     const groups = groupShots(shots, caps)
     const outputBase = path.join(storagePath, 'videos', 'novels', episode.novelId, 'films')
+    const shotBase = path.join(storagePath, 'videos', 'novels', episode.novelId, 'shots', episode.id)
 
     const results = []
     let succeeded = 0
+    // 单镜后端：每个 take 各自一个文件 shots/<eid>/shotNN.mp4；film 多镜仍写 films/epN-partK.mp4
+    const defaultOutputPath = (part) => {
+      if (isFilm) return path.join(outputBase, `ep${episode.episodeNo}-part${part}.mp4`)
+      const shot = groups[part - 1]?.shots?.[0] || {}
+      const nn = String(shot.index ?? part).padStart(2, '0')
+      return path.join(shotBase, `shot${nn}.mp4`)
+    }
     for (let g = 0; g < groups.length; g++) {
+      const groupShots = groups[g].shots
       const entry = {
         part: g + 1,
         backend: backendId,
-        shots: groups[g].shots.map((s) => s.id || s.index),
+        shots: groupShots.map((s) => s.id || s.index),
+        shotIds: groupShots.map((s) => s.shotId || s.id || null),
         remoteId: null,
         state: VIDEO_JOB_STATES.QUEUED,
         outputPath: null,
         error: null,
       }
       try {
-        if (opts.isCancelled?.()) {
+        if (await opts.isCancelled?.()) {
           entry.state = VIDEO_JOB_STATES.CANCELLED
           results.push(entry)
+          await opts.onShotComplete?.(entry)
           continue
         }
-        const req = buildFilmJobRequest(episode, groups[g].shots, backend, g + 1)
+        const req = buildFilmJobRequest(episode, groups[g].shots, backend, g + 1, jobSpec)
         const { remoteId } = await backend.submit(req)
         entry.remoteId = remoteId
 
         let status = { state: VIDEO_JOB_STATES.QUEUED, error: null }
         for (;;) {
-          if (opts.isCancelled?.()) {
+          if (await opts.isCancelled?.()) {
             await backend.cancel(remoteId).catch(() => {})
             entry.state = VIDEO_JOB_STATES.CANCELLED
             break
@@ -305,11 +330,28 @@ export function createNovelShotVideoService({
           entry.state === VIDEO_JOB_STATES.COMPLETED_WITH_WARNING
         ) {
           const outputPath =
-            opts.outputPathFor?.(g + 1) ||
-            path.join(outputBase, `ep${episode.episodeNo}-part${g + 1}.mp4`)
+            opts.outputPathFor?.(g + 1, { group: groups[g], isFilm }) || defaultOutputPath(g + 1)
           fs.mkdirSync(path.dirname(outputPath), { recursive: true })
           const fetched = await backend.fetch(remoteId, { outputPath })
           entry.outputPath = fetched.filePath
+          // D2：film 多镜任务按 part 记录每个 take 的时间窗与所属 part，compose 按 part 去重
+          if (isFilm) {
+            entry.shots = groupShots.map((shot, i) => ({
+              shotId: shot.shotId || shot.id || null,
+              index: shot.index ?? i + 1,
+              startSeconds: shot.startSeconds ?? null,
+              duration: shot.duration ?? null,
+              partPath: fetched.filePath,
+            }))
+          } else {
+            entry.shots = groupShots.map((shot) => ({
+              shotId: shot.shotId || shot.id || null,
+              index: shot.index ?? 1,
+              startSeconds: shot.startSeconds ?? null,
+              duration: shot.duration ?? null,
+              partPath: fetched.filePath,
+            }))
+          }
           succeeded += 1
         } else if (entry.state === VIDEO_JOB_STATES.FAILED) {
           entry.error = status.error || '后端任务失败'
@@ -320,6 +362,8 @@ export function createNovelShotVideoService({
         opts.onError?.(error, entry)
       }
       results.push(entry)
+      // 服务不直接写库：由调用方（worker / 路由 / 任务）在回调里做最小合并回写
+      await opts.onShotComplete?.(entry)
     }
 
     return {

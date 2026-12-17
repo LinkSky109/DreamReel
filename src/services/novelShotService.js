@@ -5,8 +5,10 @@ import { buildAppearanceDirective } from './characterGrowthService.js'
 import { compileShotPrompts } from './shotPromptCompiler.js'
 import { resolveShotReferences } from './shotReferenceResolver.js'
 import { validateScreenplay, validateAndRepairScreenplay } from './shotValidator.js'
-import { createNovelShotVideoService } from './novelShotVideoService.js'
 import { getVideoBackend } from '../providers/videoProviderFactory.js'
+import { quotaService } from './quotaService.js'
+import { getVideoJobRepository } from '../repositories/videoJobRepository.js'
+import { resolveVideoSpec } from './videoSpec.js'
 
 /**
  * 小说集级分镜编辑与生成编排（Phase 4/5 路由层服务）。
@@ -338,7 +340,7 @@ export async function setEpisodeVideoBackend(novelId, episodeId, body = {}) {
 }
 
 export async function generateShot(novelId, episodeId, shotRef, body = {}) {
-  const { episode } = await loadEpisode(novelId, episodeId, 'assets')
+  const { project, episode } = await loadEpisode(novelId, episodeId, 'assets')
   const shot = findShot(episode.screenplay?.shots || [], shotRef)
   if (!shot) throw new Error(`shot not found: ${shotRef}`)
   if (shot.locked) throw new Error('shot locked')
@@ -349,16 +351,11 @@ export async function generateShot(novelId, episodeId, shotRef, body = {}) {
       throw new Error('film-service 单镜任务至少需要 2 个 take，请使用批量生成或选择 seedance 后端')
     }
   }
-  const svc = createNovelShotVideoService()
-  const background = { ...episode, screenplay: { ...(episode.screenplay || {}), shots: [shot] } }
-  setImmediate(() => {
-    svc.runEpisode(background, { backendId, ...body }).catch(() => {})
-  })
-  return { status: 'generating', shotId: shot.id, backend: backendId || 'default' }
+  return enqueueShotJob({ project, episode, shots: [shot], backendId, body })
 }
 
 export async function generateShotBatch(novelId, episodeId, body = {}) {
-  const { episode } = await loadEpisode(novelId, episodeId, 'assets')
+  const { project, episode } = await loadEpisode(novelId, episodeId, 'assets')
   const shots = episode.screenplay?.shots || []
   const wanted = new Set((body.shotIds || []).map(String))
   const selected = shots.filter((shot) => {
@@ -374,10 +371,102 @@ export async function generateShotBatch(novelId, episodeId, body = {}) {
       throw new Error('film-service 至少需要 2 个 take，请多选镜头或选择 seedance 后端')
     }
   }
-  const svc = createNovelShotVideoService()
-  const background = { ...episode, screenplay: { ...(episode.screenplay || {}), shots: selected } }
-  setImmediate(() => {
-    svc.runEpisode(background, { backendId, ...body }).catch(() => {})
-  })
-  return { status: 'generating', queued: selected.length, shotIds: selected.map((shot) => shot.id), backend: backendId || 'default' }
+  return enqueueShotJob({ project, episode, shots: selected, backendId, body })
+}
+
+/**
+ * 把逐镜生成落成可追踪的持久任务（video_jobs，scope='novel'）。
+ *
+ * 不再 setImmediate fire-and-forget：worker 领取后按 task 执行，
+ * 前端用返回的 jobId 轮询 /api/video/jobs/:jobId。
+ * 旧字段 status:'generating' 保留一个发布周期，供未升级的客户端兼容。
+ */
+async function enqueueShotJob({ project, episode, shots, backendId, body = {} }) {
+  // 归属用户：请求身份优先（routes/novels.js 注入 req.userId），其次集/小说上记录的所有者
+  const userId = body.userId || episode.ownerId || project.ownerId || null
+  if (!userId) throw new Error('缺少生成任务归属用户')
+
+  const quota = quotaService.checkVideoQuota(userId)
+  if (!quota.allowed) {
+    const error = new Error(quota.reason || '今日视频生成额度已用完')
+    error.status = 429
+    throw error
+  }
+
+  const repo = getVideoJobRepository()
+  const idempotencyKey = body.idempotencyKey || null
+  if (idempotencyKey) {
+    const existing = await repo.findByIdempotencyKey(userId, 'novel_shots', idempotencyKey)
+    if (existing) {
+      return {
+        jobId: existing.id,
+        status: 'queued',
+        generating: true,
+        shotIds: existing.shotIds,
+        backend: existing.provider || backendId || 'default',
+        replayed: true,
+      }
+    }
+  }
+
+  const spec = resolveVideoSpec({ project, episode, shot: shots[0] })
+  const aspectRatio = body.aspectRatio || spec.aspectRatio
+  const resolution = body.resolution || spec.resolution
+  const provider = backendId || 'default'
+  const videoSpec = {
+    aspectRatio,
+    resolution,
+    fps: spec.fps,
+    orientation: spec.orientation,
+    width: spec.width,
+    height: spec.height,
+  }
+
+  for (let i = 0; i < shots.length; i += 1) quotaService.consumeVideoQuota(userId)
+
+  try {
+    const job = await repo.create({
+      userId,
+      projectId: null,
+      scope: 'novel',
+      novelId: episode.novelId,
+      episodeId: episode.id,
+      type: 'novel_shots',
+      shotIds: shots.map((shot) => shot.id),
+      idempotencyKey,
+      total: shots.length,
+      aspectRatio,
+      resolution,
+      provider,
+      model: body.model || episode.videoBackendModel || null,
+      payload: {
+        backendId: backendId || null,
+        usePrevFrame: Boolean(body.usePrevFrame),
+        videoSpec,
+      },
+    })
+    return {
+      jobId: job.id,
+      // 兼容旧客户端：一个发布周期内仍返回 generating
+      status: 'queued',
+      generating: true,
+      shotIds: job.shotIds,
+      backend: provider,
+    }
+  } catch (error) {
+    if (error.code === '23505' && idempotencyKey) {
+      const existing = await repo.findByIdempotencyKey(userId, 'novel_shots', idempotencyKey)
+      if (existing) {
+        return {
+          jobId: existing.id,
+          status: 'queued',
+          generating: true,
+          shotIds: existing.shotIds,
+          backend: existing.provider || provider,
+          replayed: true,
+        }
+      }
+    }
+    throw error
+  }
 }
