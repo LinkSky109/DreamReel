@@ -24,28 +24,42 @@ const { storageService } = await import('../src/services/storageService.js')
 
 function fakeRedis() {
   const store = new Map()
+  // 惰性过期：读取时清掉已过期的 key，模拟 Redis 的 TTL 语义。
+  const alive = (key) => {
+    const entry = store.get(key)
+    if (!entry) return null
+    if (entry.expiresAt !== null && entry.expiresAt <= Date.now()) {
+      store.delete(key)
+      return null
+    }
+    return entry
+  }
   return {
+    store,
     async incr(key) {
-      const next = Number(store.get(key)?.value || 0) + 1
-      store.set(key, { value: next, expiresAt: store.get(key)?.expiresAt || Date.now() + 60_000 })
+      const entry = alive(key)
+      const next = Number(entry?.value || 0) + 1
+      store.set(key, { value: next, expiresAt: entry?.expiresAt ?? null })
       return next
     },
     async pExpire(key, ms) {
-      const entry = store.get(key) || { value: 0 }
+      const entry = alive(key)
+      if (!entry) return 0
       entry.expiresAt = Date.now() + ms
-      store.set(key, entry)
       return 1
     },
     async pTTL(key) {
-      const entry = store.get(key)
-      return entry ? Math.max(0, entry.expiresAt - Date.now()) : -2
+      const entry = alive(key)
+      if (!entry) return -2
+      if (entry.expiresAt === null) return -1
+      return Math.max(0, entry.expiresAt - Date.now())
     },
     async get(key) {
-      return store.get(key)?.raw ?? null
+      return alive(key)?.value ?? null
     },
     async set(key, value, options = {}) {
-      if (options.NX && store.has(key)) return null
-      store.set(key, { raw: value })
+      if (options.NX && alive(key)) return null
+      store.set(key, { value, expiresAt: options.PX ? Date.now() + options.PX : null })
       return 'OK'
     },
     async del(key) {
@@ -112,6 +126,62 @@ describe('Redis 限流', () => {
       statuses.push(res.statusCode)
     }
     assert.deepEqual(statuses, [200, 200, 429])
+  })
+
+  it('首次请求为计数 key 设置与窗口一致的 TTL', async () => {
+    const redis = fakeRedis()
+    const windowMs = 60_000
+    const mw = rateLimit({ windowMs, max: 5, bucket: 'ttl-first', redis })
+    const res = mockRes()
+    await mw({ method: 'GET', ip: '10.0.0.1', auth: null }, res, () => {})
+    const ttl = await redis.pTTL('ratelimit:ttl-first:10.0.0.1')
+    assert.ok(ttl > 0 && ttl <= windowMs, `ttl 应在 (0, ${windowMs}] 内，实际 ${ttl}`)
+  })
+
+  it('窗口内计数累加且不延长 TTL', async () => {
+    const redis = fakeRedis()
+    const mw = rateLimit({ windowMs: 60_000, max: 5, bucket: 'accumulate', redis })
+    const req = { method: 'GET', ip: '10.0.0.2', auth: null }
+    const key = 'ratelimit:accumulate:10.0.0.2'
+    const res1 = mockRes()
+    await mw(req, res1, () => {})
+    const ttlAfterFirst = await redis.pTTL(key)
+    const res2 = mockRes()
+    await mw(req, res2, () => {})
+    assert.equal(res1.headers['RateLimit-Remaining'], '4')
+    assert.equal(res2.headers['RateLimit-Remaining'], '3')
+    assert.equal(redis.store.get(key).value, 2)
+    assert.ok((await redis.pTTL(key)) <= ttlAfterFirst, 'TTL 不应被后续请求延长')
+  })
+
+  it('窗口过期后计数重置', async () => {
+    const redis = fakeRedis()
+    const mw = rateLimit({ windowMs: 30, max: 5, bucket: 'expire', redis })
+    const req = { method: 'GET', ip: '10.0.0.3', auth: null }
+    await mw(req, mockRes(), () => {})
+    await mw(req, mockRes(), () => {})
+    assert.equal(Number(redis.store.get('ratelimit:expire:10.0.0.3').value), 2)
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    const res = mockRes()
+    await mw(req, res, () => {})
+    assert.equal(res.headers['RateLimit-Remaining'], '4')
+    assert.equal(Number(redis.store.get('ratelimit:expire:10.0.0.3').value), 1)
+  })
+
+  it('无 TTL 的旧 key 只补 TTL，不重置计数', async () => {
+    const redis = fakeRedis()
+    const windowMs = 60_000
+    const key = 'ratelimit:legacy:10.0.0.4'
+    // 模拟旧版本遗留：有计数但没有过期时间。
+    redis.store.set(key, { value: 3, expiresAt: null })
+    assert.equal(await redis.pTTL(key), -1)
+    const mw = rateLimit({ windowMs, max: 5, bucket: 'legacy', redis })
+    const res = mockRes()
+    await mw({ method: 'GET', ip: '10.0.0.4', auth: null }, res, () => {})
+    assert.equal(res.headers['RateLimit-Remaining'], '1')
+    assert.equal(redis.store.get(key).value, 4)
+    const ttl = await redis.pTTL(key)
+    assert.ok(ttl > 0 && ttl <= windowMs, `旧 key 应被补上 TTL，实际 ${ttl}`)
   })
 })
 
