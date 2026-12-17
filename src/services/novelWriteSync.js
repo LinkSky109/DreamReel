@@ -15,7 +15,10 @@ export async function applyNovelUpsert(pool, doc, orgId) {
     `INSERT INTO novels (id, org_id, owner_id, title, status, payload, created_at, updated_at, deleted_at, version)
      VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,1)
      ON CONFLICT (id) DO UPDATE SET
-       owner_id = EXCLUDED.owner_id,
+       -- 只增不减：已有 owner 优先，绝不覆盖；仅历史 NULL 行首次写入时补上。
+       -- 注意：任务卡示例 COALESCE(EXCLUDED.owner_id, novels.owner_id) 在新值非空时仍会改写 owner，
+       -- 与「不覆盖已有 owner」的目标冲突，因此这里把已有值放在前面。
+       owner_id = COALESCE(novels.owner_id, EXCLUDED.owner_id),
        title = EXCLUDED.title,
        status = EXCLUDED.status,
        payload = EXCLUDED.payload,

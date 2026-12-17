@@ -103,4 +103,30 @@ describe('小说域 · 测试库隔离与 PG-only 读', () => {
     const { rows } = await getPool().query("SELECT to_regclass('public.outbox_events') AS name")
     assert.equal(rows[0].name, null)
   })
+
+  it('owner 隔离：他人 owner 读不到，NULL owner 历史行在迁移期可读', async () => {
+    const ownedId = `owner-scoped-${Date.now()}`
+    const legacyId = `owner-legacy-${Date.now()}`
+    const pool = await getPool()
+    await pool.query(
+      `INSERT INTO novels (id, org_id, owner_id, title, status, payload)
+       VALUES ($1, 'default', 'user-a', '有主小说', 'draft', '{}'::jsonb),
+              ($2, 'default', NULL, '历史小说', 'draft', '{}'::jsonb)`,
+      [ownedId, legacyId]
+    )
+
+    assert.equal((await novelReadService.get(ownedId, { ownerId: 'user-a' })).title, '有主小说')
+    await assert.rejects(() => novelReadService.get(ownedId, { ownerId: 'user-b' }), /not found/i)
+    const listB = await novelReadService.list({ ownerId: 'user-b' })
+    assert.ok(!listB.some((n) => n.id === ownedId), '他人小说不得出现在列表')
+
+    // TODO(待决策)：NULL owner 兼容是迁移期策略，回填后应改为拒绝。
+    assert.equal((await novelReadService.get(legacyId, { ownerId: 'user-b' })).title, '历史小说')
+
+    // 组织管理员可跨 owner 访问
+    assert.equal(
+      (await novelReadService.get(ownedId, { ownerId: 'admin', isOrgAdmin: true })).title,
+      '有主小说'
+    )
+  })
 })

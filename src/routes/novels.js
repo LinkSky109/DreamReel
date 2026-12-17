@@ -54,6 +54,7 @@ import { beginRun, cancelRun, isCancelled, finishRun, getRunStatus } from '../se
 import { validateBody, validateQuery } from '../middleware/validate.js'
 import { novelCreateSchema, novelStyleSchema } from '../contracts/novels.js'
 import { requireLlmQuota } from '../middleware/quotaGuard.js'
+import { requireNovelOwnership, novelScope } from '../middleware/novelAccess.js'
 import { bulkGenerateAssetsSchema } from '../contracts/assets.js'
 import {
   seriesPlanSchema,
@@ -114,6 +115,10 @@ import {
 
 const router = Router()
 
+// 小说域归属校验：所有 /:id 子路由统一经过 owner 过滤（IDOR 防护）。
+// 语义见 src/middleware/novelAccess.js；无权访问与他人不存在对外同样是 404。
+router.param('id', requireNovelOwnership())
+
 function statusFor(error) {
   if (/not found/i.test(error.message)) return 404
   if (/锁定|locked/i.test(error.message)) return 409
@@ -137,7 +142,7 @@ function queryOf(req) {
 // 创建小说项目
 router.post('/', validateBody(novelCreateSchema), async (req, res) => {
   try {
-    const project = await createNovelProject(req.validated.body)
+    const project = await createNovelProject({ ...req.validated.body, ownerId: req.userId || null })
     res.status(201).json({ success: true, data: project })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
@@ -178,7 +183,7 @@ async function withListStats(project) {
 
 router.get('/', async (req, res) => {
   try {
-    const projects = await novelReadService.list({ requestId: req.id })
+    const projects = await novelReadService.list({ requestId: req.id, ...novelScope(req) })
     res.json({ success: true, data: await Promise.all(projects.map(withListStats)) })
   } catch (error) {
     res.status(400).json({ success: false, error: error.message })
@@ -198,7 +203,8 @@ router.delete('/:id', requirePermission(PERMISSIONS.NOVEL_DELETE), async (req, r
 // 项目详情（含审核统计）
 router.get('/:id', async (req, res) => {
   try {
-    const project = await novelReadService.get(req.params.id, { requestId: req.id })
+    // owner 过滤已由 router.param('id', requireNovelOwnership()) 完成，这里复用其加载结果
+    const project = req.novel
     res.json({ success: true, data: { ...project, reviewStats: await reviewStats(project.id) } })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
