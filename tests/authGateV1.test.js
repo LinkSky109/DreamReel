@@ -61,6 +61,23 @@ describe('/api/v1 鉴权白名单', () => {
     assert.equal(apiKeys.status, 401)
   })
 
+  it('v1 社区举报列表不再整前缀公开：匿名 401', async () => {
+    const reports = await request(app).get('/api/v1/community/reports')
+    assert.equal(reports.status, 401)
+    assert.equal(reports.body.error, '未登录，请先登录')
+
+    const pending = await request(app).get('/api/v1/community/reports/pending')
+    assert.equal(pending.status, 401)
+  })
+
+  it('v1 社区公开浏览路径仍匿名可用（leaderboard / reviews）', async () => {
+    const leaderboard = await request(app).get('/api/v1/community/leaderboard')
+    assert.equal(leaderboard.status, 200)
+
+    const reviews = await request(app).get('/api/v1/community/reviews')
+    assert.equal(reviews.status, 200)
+  })
+
   it('携带 token 后 v1 受保护接口放行', async () => {
     const res = await request(app)
       .get('/api/v1/projects')

@@ -16,7 +16,11 @@ const PUBLIC_RULES = [
   { method: 'ANY', prefix: '/api/open/v1' },
   { method: 'GET', prefix: '/api/gallery' },
   { method: 'GET', prefix: '/api/creators' },
-  { method: 'GET', prefix: '/api/community' },
+  // 社区只放行公开浏览路径；/api/community/reports* 涉及举报内容与审核状态，默认要求登录。
+  // 前端目前只调用 POST /api/community/reports（上报举报，本身受鉴权约束），
+  // 没有公开调用 GET reports 的地方；若产品后续确需公开，应显式加入白名单并注明理由。
+  { method: 'GET', path: '/api/community/leaderboard' },
+  { method: 'GET', prefix: '/api/community/reviews' },
   { method: 'GET', prefix: '/api/store' },
   { method: 'GET', prefix: '/api/templates' },
   { method: 'GET', prefix: '/api/styles' },
