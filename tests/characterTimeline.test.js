@@ -35,7 +35,20 @@ async function missingStatesForEpisode(novelIdToCheck, episodeNo, names = []) {
 }
 
 async function createCharacter(id, name, aliases = []) {
-  return writeChild('characters', { id, novelId, name, aliases, card: {}, description: '' })
+  // id 必须唯一：测试库在多文件并发下共享，固定主键会命中上一次运行的残留行（其 novel_id 指向旧小说），
+  // 导致 upsertState 报 `character not found`。
+  return writeChild('characters', {
+    id: `${id}-${uniqueSuffix()}`,
+    novelId,
+    name,
+    aliases,
+    card: {},
+    description: '',
+  })
+}
+
+function uniqueSuffix() {
+  return `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
 }
 
 describe('角色形象时间线 characterGrowthService（PostgreSQL）', () => {

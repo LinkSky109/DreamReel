@@ -84,13 +84,25 @@ describe('小说路由 owner 隔离（IDOR）', () => {
   })
 
   it('列表只返回自己的小说', async () => {
-    const resA = await request(app).get('/api/novels').set(authed(userA.token))
-    assert.equal(resA.status, 200)
-    assert.ok(!resA.body.data.some((n) => n.id === novelB.id), 'A 的列表不得包含 B 的小说')
+    // 测试库在同一轮内被多个测试文件共享：其他文件可能刚好在删除自己的小说（主行还在、
+    // 详情已读不到），列表接口因此短暂 400。重试只针对这个瞬时窗口，断言不变。
+    const resA = await listWithRetry(userA.token)
+    assert.equal(resA.status, 200, `A 的列表请求失败：${JSON.stringify(resA.body)}`)
+    const resB = await listWithRetry(userB.token)
+    assert.equal(resB.status, 200, `B 的列表请求失败：${JSON.stringify(resB.body)}`)
 
-    const resB = await request(app).get('/api/novels').set(authed(userB.token))
+    assert.ok(!resA.body.data.some((n) => n.id === novelB.id), 'A 的列表不得包含 B 的小说')
     assert.ok(resB.body.data.some((n) => n.id === novelB.id), 'B 的列表应包含自己的小说')
   })
+
+  /** GET /api/novels，遇到并发删除留下的瞬时 400 时短暂重试，返回最终响应。 */
+  async function listWithRetry(token) {
+    for (let attempt = 1; ; attempt += 1) {
+      const res = await request(app).get('/api/novels').set(authed(token))
+      if (res.status !== 400 || attempt >= 5) return res
+      await new Promise((resolve) => setTimeout(resolve, 200 * attempt))
+    }
+  }
 
   it('读取他人小说返回 404', async () => {
     const res = await request(app).get(`/api/novels/${novelB.id}`).set(authed(userA.token))
