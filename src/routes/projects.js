@@ -505,6 +505,8 @@ router.post('/import', async (req, res) => {
  */
 router.put('/:id/shots/order', async (req, res) => {
   try {
+    const guard = await requireProjectOwnership(req, res, { projectIdParam: 'id' })
+    if (!guard) return
     const { shotIds } = req.body
     if (!Array.isArray(shotIds) || shotIds.length === 0) {
       return res.status(400).json({ error: 'shotIds array is required' })
@@ -521,6 +523,8 @@ router.put('/:id/shots/order', async (req, res) => {
  */
 router.put('/:id/shots/:shotId/duration', async (req, res) => {
   try {
+    const guard = await requireProjectOwnership(req, res, { projectIdParam: 'id' })
+    if (!guard) return
     const { duration } = req.body
     if (!duration) {
       return res.status(400).json({ error: 'duration is required' })
