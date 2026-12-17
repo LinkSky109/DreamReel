@@ -85,7 +85,7 @@ DreamReel 让每个人都能像做梦一样拍电影。覆盖剧本、分镜、�
 
 ## 技术栈
 
-- **运行时**: Node.js >= 20.19
+- **运行时**: Node.js >= 22.14（依赖 `whatwg-url`/`tr46`/`data-urls` 等要求 Node 22.14+；CI 与 Docker 均使用 Node 22）
 - **后端**: Express 5（JavaScript / ES Modules）
 - **前端**: React 19 + TypeScript + Vite（源码在 `web/`，构建产物输出到 `public/`）
 - **UI 组件**: Radix UI 无头组件 + cmdk（命令面板）+ Sonner（Toast）+ Lucide（1.75px 线性图标）
