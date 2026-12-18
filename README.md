@@ -101,6 +101,28 @@ DreamReel 让每个人都能像做梦一样拍电影。覆盖剧本、分镜、�
 
 ### 本地运行
 
+#### 一键启动（推荐）
+
+```bash
+./scripts/dev-up.sh          # 自动启动 API + Vite，并打开浏览器
+./scripts/dev-up.sh --no-open
+./scripts/dev-down.sh        # 只停止脚本启动的进程
+```
+
+端口策略：
+
+| 服务 | 默认端口 | 说明 |
+|---|---|---|
+| API | `3001` | 读 `.env` 的 `PORT`；被其他程序占用则直接报错 |
+| Web | `5173` 起自动探测 | `5173` 被占用时自动用 `5174`、`5175`…，脚本会打印实际地址 |
+| LiteLLM | `4000` | 未监听时尝试 `docker compose up -d litellm` |
+| PostgreSQL | `5432` | 脚本只检测，不自动启动 |
+| ComfyUI / film-service | `8188` / `8189` | 需在 `.env` 指向的机器上自行启动 |
+
+脚本会把 PID/日志写到 `.run/`；复用已在运行的 DreamReel 进程时不会重复拉起。
+
+#### 手动启动
+
 ```bash
 # 安装依赖
 npm install
@@ -117,8 +139,8 @@ npm start
 # 打开浏览器访问（端口以 .env 的 PORT 为准；.env.example 为 3000）
 open http://localhost:3000
 
-# 前端开发（Vite 热更新，:5173，/api 自动代理到 .env 的 PORT）
-npm run dev:web
+# 前端开发（Vite 热更新；:5173 被占用时指定 VITE_PORT=5174）
+VITE_PORT=5174 npm run dev:web
 
 # 校验
 npm run lint        # 后端 + legacy 前端

@@ -1,4 +1,5 @@
 import path from 'path'
+import config from '../config/index.js'
 import { authService } from '../services/authService.js'
 import { collaborationService } from '../services/collaborationService.js'
 import { projectService } from '../services/projectService.js'
@@ -13,7 +14,8 @@ import { storageService } from '../services/storageService.js'
  *   需要身份认证 + 项目归属校验
  * - 身份识别顺序：Authorization Bearer → Cookie → URL query share token
  * - share token 放行公开分享链路（?share=token）
- * - 无凭证裸链返回 401/403
+ * - 无凭证裸链默认返回 401/403；开发/测试的匿名模式（REQUIRE_AUTH=false 且
+ *   ALLOW_ANONYMOUS=true）与 /api 行为一致，允许匿名读取
  */
 
 /** 完全公开的 storage 子目录 */
@@ -162,8 +164,9 @@ export function mediaAccess(req, res, next) {
 
   const identity = extractIdentity(req)
 
-  // 无凭证 → 401
+  // 无凭证：匿名模式与 /api 保持一致；强制登录模式下仍返回 401
   if (!identity) {
+    if (!config.auth.enforce && config.auth.allowAnonymous) return next()
     return res.status(401).json({ error: '未登录，无法访问媒体文件' })
   }
 
