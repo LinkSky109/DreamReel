@@ -278,7 +278,15 @@ export function createVideoJobWorker({
     timer = null
   }
 
-  return { tick, start, stop, workerId, isBusy: () => busy }
+  return {
+    tick,
+    start,
+    stop,
+    workerId,
+    isBusy: () => busy,
+    // 测试用：直接驱动单次小说域任务，不经过领取/租约
+    runNovelJobForTest: runNovelJob,
+  }
 }
 
 export function defaultExecuteShot({ job, project, shot }) {
