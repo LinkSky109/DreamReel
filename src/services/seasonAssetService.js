@@ -6,13 +6,11 @@
  *   (b) 本季**章节正文里出现过的角色/世界观实体**对应的设定图（按 sourceId 关联）。
  * 这样每季只关心自己相关的设定图，出图/参考图匹配都在子集内进行，流程更聚焦。
  */
-import { storageService } from './storageService.js'
 import { getSeason, listEpisodes } from './novelEpisodeStore.js'
 import { listChunksAsync, listCharactersAsync, listEntitiesAsync, listAssetsAsync } from './novelAsyncReadService.js'
 import { clampInt } from '../utils/coerce.js'
-import { runPool } from '../utils/pool.js'
-import { generateAssetImage } from './novelAssetService.js'
 import { isGenericName } from '../utils/nameFilters.js'
+import { videoJobService, NOVEL_JOB_TYPES, novelBulkIdempotencyKey } from './videoJobService.js'
 
 export async function seasonAssetSubset(novelId, seasonId) {
   const season = await getSeason(novelId, seasonId)
@@ -65,36 +63,37 @@ export async function seasonAssetSubset(novelId, seasonId) {
   }
 }
 
-/** 只为本季「涉及的」设定图批量出图（分批、限并发、可续跑） */
+/**
+ * 只为本季「涉及的」设定图批量出图：创建或复用持久批量任务。
+ * 返回本批入队数量与任务 id；进度通过任务状态或再次调用本接口（remaining）查看。
+ */
 export async function bulkGenerateSeasonAssets(novelId, seasonId, opts = {}) {
   const limit = clampInt(opts.limit, 3, 1, 12)
-  const concurrency = clampInt(opts.concurrency, 2, 1, 4)
   const sub = await seasonAssetSubset(novelId, seasonId)
   const todo = sub.assets.filter((a) => !a.imageUrl).map((a) => a.id).slice(0, limit)
-  let ok = 0
-  let failed = 0
-  await runPool(
-    todo,
-    async (aid) => {
-      try {
-        const r = await generateAssetImage(novelId, aid, { userId: opts.userId })
-        if (r && r.imageUrl) ok++
-        else failed++
-      } catch {
-        failed++
-      }
-    },
-    concurrency
-  )
-  storageService._flush() // 批量操作后立即落盘（save 为 debounce，避免调用方退出丢数据）
-  const after = await seasonAssetSubset(novelId, seasonId)
+  const base = { subsetCount: sub.subsetCount, withImages: sub.withImages, remaining: sub.remaining }
+  if (!todo.length) return { ...base, processed: 0, enqueued: 0, ok: 0, failed: 0, jobId: null, status: 'idle' }
+
+  const idempotencyKey =
+    opts.idempotencyKey || novelBulkIdempotencyKey('season-assets', novelId, { seasonId, batchId: opts.batchId })
+  const { job, replayed } = await videoJobService.createNovelJob({
+    type: NOVEL_JOB_TYPES.seasonAssets,
+    userId: opts.userId,
+    novelId,
+    items: todo.map((assetId) => ({ novelId, assetId, userId: opts.userId })),
+    payload: { seasonId },
+    idempotencyKey,
+  })
+
   return {
+    ...base,
     processed: todo.length,
-    ok,
-    failed,
-    subsetCount: after.subsetCount,
-    withImages: after.withImages,
-    remaining: after.remaining,
+    enqueued: todo.length,
+    ok: 0,
+    failed: 0,
+    jobId: job.id,
+    status: job.status,
+    replayed,
   }
 }
 

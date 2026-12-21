@@ -50,7 +50,14 @@ import { cloneVoice, designVoice } from '../services/volcVoiceApi.js'
 import { getTTSProvider } from '../providers/ttsProviderFactory.js'
 import { resolveLLMPreference, getLLMProviderByPref, getAvailableProviders as getAvailableLLMProviders } from '../providers/llmProviderFactory.js'
 import { createAsset, updateAsset, deleteAsset, generateAssetImage, suggestAssets, assetStats, assetStatsFromRows, bulkGenerateImages, normalizeAssets } from '../services/novelAssetService.js'
-import { beginRun, cancelRun, isCancelled, finishRun, getRunStatus } from '../services/bulkControl.js'
+import {
+  beginPersistentRun,
+  cancelPersistentRun,
+  isCancelledPersistent,
+  finishPersistentRun,
+  getPersistentRunStatus,
+} from '../services/bulkControl.js'
+import { videoJobService } from '../services/videoJobService.js'
 import { validateBody, validateQuery } from '../middleware/validate.js'
 import { novelCreateSchema, novelStyleSchema } from '../contracts/novels.js'
 import { requireLlmQuota } from '../middleware/quotaGuard.js'
@@ -369,6 +376,10 @@ router.put('/:id/style', validateBody(novelStyleSchema), async (req, res) => {
 router.post('/:id/ingest', async (req, res) => {
   try {
     const { sourceType, text, url, maxChapters, force } = req.body || {}
+    const INGEST_SOURCE_TYPES = ['text', 'qishuxia-txt', 'qishuxia-chapters']
+    if (sourceType !== undefined && !INGEST_SOURCE_TYPES.includes(sourceType)) {
+      return res.status(400).json({ success: false, error: `不支持的 sourceType：${sourceType}` })
+    }
     const result = await ingestNovel(req.params.id, { sourceType, text, url, maxChapters, force })
     res.json({ success: true, data: result })
   } catch (error) {
@@ -881,6 +892,7 @@ router.post('/:id/seasons/:sid/assets/bulk-generate', validateBody(seasonAssetsB
       limit: optionalClampInt(body.limit, 1, 12),
       concurrency: optionalClampInt(body.concurrency, 1, 4),
       userId: req.userId,
+      idempotencyKey: req.get('Idempotency-Key') || undefined,
     })
     res.json({ success: true, data: r })
   } catch (error) {
@@ -898,8 +910,46 @@ router.post('/:id/seasons/:sid/bulk', validateBody(seasonBulkSchema), async (req
       concurrency: optionalClampInt(body.concurrency, 1, 8),
       onlyMissing: body.onlyMissing,
       userId: req.userId,
+      idempotencyKey: req.get('Idempotency-Key') || undefined,
     })
     res.json({ success: true, data: r })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 小说批量任务：状态列表 / 单个任务 / 任务域取消（复用 video_jobs 队列）
+router.get('/:id/bulk-jobs', async (req, res) => {
+  try {
+    const items = await videoJobService.listNovelJobs(req.params.id, {
+      limit: optionalClampInt(req.query.limit, 1, 100) || undefined,
+    })
+    res.json({ success: true, data: { total: items.length, items } })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+router.get('/:id/bulk-jobs/:jobId', async (req, res) => {
+  try {
+    const job = await videoJobService.getJob(req.params.jobId)
+    if (job.payload?.novelId !== req.params.id) {
+      return res.status(404).json({ success: false, error: '任务不存在' })
+    }
+    res.json({ success: true, data: job })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+router.post('/:id/bulk-jobs/:jobId/cancel', async (req, res) => {
+  try {
+    const job = await videoJobService.getJob(req.params.jobId)
+    if (job.payload?.novelId !== req.params.id) {
+      return res.status(404).json({ success: false, error: '任务不存在' })
+    }
+    const updated = await videoJobService.cancelJob(job.id)
+    res.json({ success: true, data: updated })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
   }
@@ -1506,8 +1556,8 @@ router.post('/:id/assets/normalize', async (req, res) => {
 // 停止批量出图（当前批次最多再完成并发数的少量图）
 router.post('/:id/assets/bulk-cancel', async (req, res) => {
   try {
-    const run = cancelRun(req.params.id)
-    res.json({ success: true, data: { cancelled: true, cancelledAt: run.cancelledAt } })
+    const run = await cancelPersistentRun(req.params.id)
+    res.json({ success: true, data: { cancelled: true, cancelledAt: run.cancelledAt, jobs: run.jobs } })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
   }
@@ -1516,7 +1566,7 @@ router.post('/:id/assets/bulk-cancel', async (req, res) => {
 // 批量出图状态
 router.get('/:id/assets/bulk-status', async (req, res) => {
   try {
-    res.json({ success: true, data: getRunStatus(req.params.id) })
+    res.json({ success: true, data: await getPersistentRunStatus(req.params.id) })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
   }
@@ -1527,8 +1577,8 @@ router.post('/:id/assets/bulk-generate', validateBody(bulkGenerateAssetsSchema),
     const body = req.validated?.body || req.body || {}
     const novelId = req.params.id
     // reset=true：开始新一轮；否则若已被取消，直接拒绝，让客户端循环立即停止
-    if (body.reset) beginRun(novelId)
-    else if (isCancelled(novelId)) {
+    if (body.reset) await beginPersistentRun(novelId, { userId: req.userId })
+    else if (await isCancelledPersistent(novelId)) {
       return res.status(409).json({ success: false, code: 'BULK_CANCELLED', error: '已停止出图；重新开始请点击「本类批量出图」' })
     }
     const r = await bulkGenerateImages(novelId, {
@@ -1536,9 +1586,10 @@ router.post('/:id/assets/bulk-generate', validateBody(bulkGenerateAssetsSchema),
       concurrency: optionalClampInt(body.concurrency, 1, 6),
       categories: Array.isArray(body.categories) ? body.categories : undefined,
       userId: req.userId,
-      shouldStop: () => isCancelled(novelId),
+      idempotencyKey: req.get('Idempotency-Key') || undefined,
+      shouldStop: () => false,
     })
-    finishRun(novelId, { ok: r.ok, failed: r.failed })
+    await finishPersistentRun(novelId, { ok: r.ok, failed: r.failed })
     res.json({ success: true, data: r })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })

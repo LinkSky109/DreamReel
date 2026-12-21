@@ -12,6 +12,7 @@ import { heuristicExtract, mergeCharacters } from '../src/services/characterExtr
 import { heuristicExtract as worldHeuristicExtract, mergeEntities } from '../src/services/worldbuildingService.js'
 import { groupChunks } from '../src/utils/textChunking.js'
 import { getLLMProviderByPref } from '../src/providers/llmProviderFactory.js'
+import { getVideoProvider } from '../src/providers/videoProviderFactory.js'
 import { parseJsonLoose } from '../src/utils/jsonParse.js'
 import { tryAcquire, release, isLocked } from '../src/utils/asyncLock.js'
 import { runPool } from '../src/utils/pool.js'
@@ -220,6 +221,22 @@ describe('Sprint 19 小说 → 角色流水线', () => {
     assert.ok(assets.image && (assets.image.url || assets.image.filePath), 'image asset')
     assert.ok(assets.audio && (assets.audio.url || assets.audio.filePath), 'audio asset')
     assert.ok(assets.video && assets.video.taskId, 'video task started')
+
+    // shotCount 边界：1 与上限 200 都必须被接受，并按镜头数截取提示词
+    for (const shotCount of [1, 200]) {
+      res = await request(app).post(`/api/novels/${id}/episodes/${eid}/assets`).send({ image: false, audio: false, shotCount })
+      assert.equal(res.status, 200, `shotCount=${shotCount}: ${JSON.stringify(res.body)}`)
+      assert.ok(res.body.data.assets.video.taskId, `shotCount=${shotCount} 应启动视频任务`)
+    }
+
+    // 参考图与画幅进入 provider 请求（未知画幅由 provider 决定支持度，这里断言不丢参）
+    res = await request(app)
+      .post(`/api/novels/${id}/episodes/${eid}/assets`)
+      .send({ image: false, audio: false, aspectRatio: '9:16', referenceImages: ['/storage/images/novels/a.png'] })
+    assert.equal(res.status, 200, JSON.stringify(res.body))
+    const providerParams = getVideoProvider().tasks.get(res.body.data.assets.video.taskId).params
+    assert.equal(providerParams.aspectRatio, '9:16')
+    assert.deepEqual(providerParams.referenceImages, ['/storage/images/novels/a.png'])
   })
 
   it('HTTP: 单集成片 + 清单 + 本地/夸克同步', async () => {
@@ -239,6 +256,13 @@ describe('Sprint 19 小说 → 角色流水线', () => {
     assert.equal(res.status, 200)
     assert.ok(res.body.data.url)
     assert.equal(res.body.data.hasVideo, true)
+
+    // 0 秒/非法时长在契约层被拒（422），不进入 service
+    for (const seconds of [0, -1, 3601]) {
+      res = await request(app).post(`/api/novels/${id}/episodes/${eid}/compose`).send({ seconds })
+      assert.equal(res.status, 422, `seconds=${seconds}: ${JSON.stringify(res.body)}`)
+      assert.equal(res.body.error.code, 'VALIDATION_ERROR')
+    }
 
     // 清单
     res = await request(app).get(`/api/novels/${id}/manifest?scope=all`)
@@ -291,6 +315,13 @@ describe('Sprint 19 小说 → 角色流水线', () => {
     res = await request(app).get(`/api/novels/${id}/handoff`)
     assert.equal(res.status, 200)
     assert.ok(res.body.data.some((h) => h.episodeId === eid && h.status === 'imported'))
+
+    // 回传不存在的文件 → 404，且不改变已导入状态
+    res = await request(app)
+      .post(`/api/novels/${id}/episodes/${eid}/handoff/import`)
+      .send({ filePath: path.join(os.tmpdir(), 'dr-missing-' + Date.now() + '.mp4') })
+    assert.equal(res.status, 404)
+    assert.match(res.body.error, /source file not found/)
   })
 
   it('HTTP: 世界观设定集（种族/势力/事件/装备/文化）', async () => {
@@ -714,5 +745,55 @@ describe('Sprint 19 小说 → 角色流水线', () => {
     assert.equal(res.status, 404)
     res = await request(app).post('/api/novels').send({})
     assert.equal(res.status, 422)
+  })
+
+  it('HTTP: qishuxia-chapters 摄取（注入 fetch：成功分章 / 失败可读错误 / 未知类型 400）', async () => {
+    const realFetch = globalThis.fetch
+    const html = (body) => ({
+      ok: true,
+      status: 200,
+      headers: { getSetCookie: () => ['sid=abc; Path=/'] },
+      arrayBuffer: async () => Buffer.from(body, 'utf-8'),
+    })
+    try {
+      globalThis.fetch = async (url) => {
+        if (url.endsWith('/book/777/')) {
+          return html('<a href="/book/777/1.html">c1</a><a href="/book/777/2.html">c2</a>')
+        }
+        if (url.endsWith('/book/777/1.html')) return html('<h1>Chapter One</h1><div id="content">first body</div>')
+        if (url.endsWith('/book/777/2.html')) return html('<h1>Chapter Two</h1><div id="content">second body</div>')
+        return html('')
+      }
+      let res = await request(app).post('/api/novels').send({ title: 'qishuxia 摄取' })
+      const id = res.body.data.id
+      created.push(id)
+      res = await request(app).post(`/api/novels/${id}/ingest`).send({ sourceType: 'qishuxia-chapters', url: 'https://www.qishuxia.com/book/777/' })
+      assert.equal(res.status, 200, JSON.stringify(res.body))
+      assert.equal(res.body.data.chapterCount, 2)
+      assert.equal(res.body.data.downloaded, true)
+      const chunks = await listChunksAsync(id)
+      assert.equal(chunks.length, 2)
+      assert.match(chunks[0].text, /first body/)
+      assert.match(chunks[1].text, /second body/)
+
+      // 未知 sourceType：路由白名单直接 400，不落任何数据
+      res = await request(app).post(`/api/novels/${id}/ingest`).send({ sourceType: 'qishuxia-unknown', url: 'x' })
+      assert.equal(res.status, 400)
+      assert.match(res.body.error, /不支持的 sourceType/)
+
+      // 章节页 404（4xx 不重试）：给出可读错误，而不是静默成功
+      globalThis.fetch = async (url) => {
+        if (url.endsWith('/book/888/')) return html('<a href="/book/888/9.html">c9</a>')
+        return { ok: false, status: 404, headers: { getSetCookie: () => [] }, arrayBuffer: async () => Buffer.from('') }
+      }
+      res = await request(app).post('/api/novels').send({ title: 'qishuxia 失败' })
+      const failedId = res.body.data.id
+      created.push(failedId)
+      res = await request(app).post(`/api/novels/${failedId}/ingest`).send({ sourceType: 'qishuxia-chapters', url: 'https://www.qishuxia.com/book/888/' })
+      assert.equal(res.status, 400)
+      assert.match(res.body.error, /逐章抓取失败：HTTP 404/)
+    } finally {
+      globalThis.fetch = realFetch
+    }
   })
 })

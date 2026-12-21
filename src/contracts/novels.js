@@ -62,6 +62,12 @@ export const episodeScriptSchema = z.object({
   stateProvider: providerName.optional(),
 })
 
+/**
+ * 集级参考图 URL：兼容 /storage/... 相对路径、http(s) URL 与 base64 data URL，
+ * 上限与下方镜头级 referenceUrl 保持同一量级。
+ */
+const episodeReferenceUrl = z.string().trim().min(1).max(10_000_000)
+
 /** 单集资产（图/音/视频）：POST /api/novels/:id/episodes/:eid/assets */
 export const episodeAssetsSchema = z.object({
   image: boolish.optional(),
@@ -72,6 +78,16 @@ export const episodeAssetsSchema = z.object({
   resolution: z.string().trim().min(1).max(32).optional(),
   aspectRatio: z.string().trim().min(1).max(16).optional(),
   videoTimeoutMs: z.coerce.number().int().positive().max(3600000).optional(),
+  /**
+   * 本集镜头数：可选，1..200（与分镜批量接口的 200 上限一致）。
+   * 缺省时不传，沿用现有按 duration 自动推算镜头的旧行为。
+   */
+  shotCount: z.coerce.number().int().min(1).max(200).optional(),
+  /**
+   * 集级参考图（角色/场景/风格等）：可选，最多 20 张，顺序即优先级。
+   * 缺省时为空，旧调用方不传即保持原行为。
+   */
+  referenceImages: z.array(episodeReferenceUrl).max(20).optional(),
   scriptProvider: providerName.optional(),
 })
 

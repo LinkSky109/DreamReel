@@ -8,9 +8,9 @@ import { NovelAssetImage, ASSET_CATEGORIES, ASSET_CATEGORY_LABELS } from '../mod
 import { getNovelProjectAsync, listAssetsAsync } from './novelAsyncReadService.js'
 import { listCharactersAsync, listEntitiesAsync } from './novelAsyncReadService.js'
 import { clampInt } from '../utils/coerce.js'
-import { runPool } from '../utils/pool.js'
 import { isGenericName } from '../utils/nameFilters.js'
 import { deriveCharacterStages } from './characterGrowthService.js'
+import { videoJobService, NOVEL_JOB_TYPES, novelBulkIdempotencyKey } from './videoJobService.js'
 
 /**
  * 设定图集（Sprint 28）
@@ -158,49 +158,51 @@ export async function generateAssetImage(novelId, assetId, opts = {}) {
  * opts: { categories?: string[] }
  */
 /**
- * 批量生成设定图（分批、并发、可续跑）。
- * 图片生成较慢（单张约 1 分钟）且走付费 provider，故必须分批 + 限并发，前端循环调用。
- * opts: { limit?, concurrency?, categories?, userId? }
+ * 批量生成设定图：创建或复用基于 video_jobs 的持久任务（worker 逐项生成）。
+ * 图片生成较慢且走付费 provider，故按 limit 分批入队，前端轮询/循环调用。
+ * opts: { limit?, concurrency?, categories?, userId?, idempotencyKey?, batchId? }
  */
 export async function bulkGenerateImages(novelId, opts = {}) {
   await assertNovelAsync(novelId)
   const limit = clampInt(opts.limit, 4, 1, 24)
-  const concurrency = clampInt(opts.concurrency, 2, 1, 6)
   const cats = Array.isArray(opts.categories) && opts.categories.length ? new Set(opts.categories) : null
   const pick = (a) => !a.imageUrl && a.status !== 'generated' && (!cats || cats.has(a.category))
-  const todo = (await listAssetsAsync(novelId)).filter(pick).slice(0, limit)
-  let ok = 0
-  let failed = 0
-  let stopped = false
   const shouldStop = typeof opts.shouldStop === 'function' ? opts.shouldStop : () => false
-  await runPool(
-    todo,
-    async (a) => {
-      // 每张图开始前检查中断标志：取消后不再启动新的生成
-      if (shouldStop()) {
-        stopped = true
-        return
-      }
-      try {
-        const r = await generateAssetImage(novelId, a.id, { userId: opts.userId })
-        if (r && r.imageUrl) ok++
-        else failed++
-      } catch {
-        failed++
-      }
-    },
-    concurrency
-  )
+  const cancelled = shouldStop()
   const all = await listAssetsAsync(novelId)
-  return {
-    processed: todo.length,
-    ok,
-    failed,
-    stopped,
-    cancelled: shouldStop(),
+  const todo = cancelled ? [] : all.filter(pick).slice(0, limit)
+
+  const base = {
     total: all.length,
     withImages: all.filter((a) => a.imageUrl).length,
     remaining: all.filter(pick).length,
+    cancelled,
+    stopped: cancelled,
+  }
+  if (!todo.length) {
+    return { ...base, processed: 0, enqueued: 0, ok: 0, failed: 0, jobId: null, status: 'idle' }
+  }
+
+  const idempotencyKey =
+    opts.idempotencyKey || novelBulkIdempotencyKey('assets', novelId, { batchId: opts.batchId })
+  const { job, replayed } = await videoJobService.createNovelJob({
+    type: NOVEL_JOB_TYPES.assets,
+    userId: opts.userId,
+    novelId,
+    items: todo.map((a) => ({ novelId, assetId: a.id, userId: opts.userId })),
+    payload: { categories: cats ? [...cats] : null },
+    idempotencyKey,
+  })
+
+  return {
+    ...base,
+    processed: todo.length,
+    enqueued: todo.length,
+    ok: 0,
+    failed: 0,
+    jobId: job.id,
+    status: job.status,
+    replayed,
   }
 }
 
