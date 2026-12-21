@@ -45,6 +45,8 @@ export function createVideoJobRepository(pool = getPool()) {
   async function create({
     userId,
     projectId,
+    scope = 'project',
+    novelId = null,
     type = 'video_batch',
     shotIds = [],
     styleId = null,
@@ -56,10 +58,10 @@ export function createVideoJobRepository(pool = getPool()) {
     const id = generateId()
     const { rows } = await pool.query(
       `INSERT INTO video_jobs
-         (id, user_id, project_id, type, shot_ids, style_id, idempotency_key, total, max_attempts, payload)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10::jsonb)
+         (id, user_id, project_id, scope, novel_id, type, shot_ids, style_id, idempotency_key, total, max_attempts, payload)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12::jsonb)
        RETURNING *`,
-      [id, userId, projectId, type, JSON.stringify(shotIds), styleId, idempotencyKey, total, maxAttempts, JSON.stringify(payload)]
+      [id, userId, projectId, scope, novelId, type, JSON.stringify(shotIds), styleId, idempotencyKey, total, maxAttempts, JSON.stringify(payload)]
     )
     return mapRow(rows[0])
   }
@@ -107,6 +109,38 @@ export function createVideoJobRepository(pool = getPool()) {
        WHERE j.id = next.id
        RETURNING j.*`,
       [workerId, leaseMs]
+    )
+    if (!rows[0]) return null
+    return mapRow(rows[0])
+  }
+
+  /**
+   * 按类型领取（小说域批量任务用）：只领取指定 type 集合，语义与 claimNext 相同。
+   * 不传 types 时退化为 claimNext。
+   */
+  async function claimNextByTypes(workerId, leaseMs, types = []) {
+    const wanted = Array.isArray(types) ? types.filter(Boolean) : []
+    if (!wanted.length) return claimNext(workerId, leaseMs)
+    const { rows } = await pool.query(
+      `WITH next AS (
+         SELECT id FROM video_jobs
+         WHERE status = 'queued' AND cancel_requested = false AND type = ANY($3::text[])
+           AND COALESCE(payload->>'kind', '') <> 'control'
+         ORDER BY created_at
+         LIMIT 1
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE video_jobs j
+       SET status = 'running',
+           worker_id = $1,
+           lease_expires_at = now() + ($2::text || ' milliseconds')::interval,
+           attempt = j.attempt + 1,
+           started_at = COALESCE(j.started_at, now()),
+           updated_at = now()
+       FROM next
+       WHERE j.id = next.id
+       RETURNING j.*`,
+      [workerId, leaseMs, wanted]
     )
     if (!rows[0]) return null
     return mapRow(rows[0])
@@ -212,6 +246,7 @@ export function createVideoJobRepository(pool = getPool()) {
     findByIdempotencyKey,
     listByProject,
     claimNext,
+    claimNextByTypes,
     heartbeat,
     updateProgress,
     isCancelRequested,

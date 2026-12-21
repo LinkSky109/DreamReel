@@ -41,7 +41,7 @@ describe('REAL-06: Provider 切换一致性', () => {
       const providers = getVideoProviders()
       assert.deepStrictEqual(
         providers.sort(),
-        ['mock', 'runway', 'pika', 'seedance', 'minimax', 'wan', 'comfyui'].sort()
+        ['mock', 'runway', 'pika', 'seedance', 'seedance-remote', 'film-service', 'minimax', 'wan', 'comfyui'].sort()
       )
     })
 

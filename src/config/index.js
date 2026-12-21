@@ -72,12 +72,33 @@ const config = {
 
   video: {
     provider: process.env.VIDEO_PROVIDER || 'mock',
+    // 统一视频后端开关（Phase 5）：seedance | seedance-remote | film-service（| comfyui | mock）
+    // VIDEO_PROVIDER 继续兼容；两者独立，VIDEO_BACKEND 只影响小说逐镜链路。
+    backend: process.env.VIDEO_BACKEND || '',
+    // 提交阶段回退链（逗号分隔）；跨后端回退必须检查能力兼容
+    backendChain: splitList(process.env.VIDEO_BACKEND_CHAIN),
     runwayApiKey: process.env.RUNWAY_API_KEY || '',
     pikaApiKey: process.env.PIKA_API_KEY || '',
     // R20: 国产模型矩阵（对标 LibTV）
     seedanceApiKey: process.env.SEEDANCE_API_KEY || '',
     seedanceBaseUrl: process.env.SEEDANCE_BASE_URL || 'https://ark.cn-beijing.volces.com/api/v3',
-    seedanceModel: process.env.SEEDANCE_MODEL || 'seedance-2.5',
+    // 模型 ID 以 ARK 控制台为准（2.5 用对应 2.5 模型 ID）
+    seedanceModel: process.env.SEEDANCE_MODEL || 'doubao-seedance-2-0-260128',
+    // Seedance 远程网关（另一台机器代理 ARK / 统一出网与计费）
+    seedanceRemoteUrl: process.env.SEEDANCE_REMOTE_URL || '',
+    seedanceRemoteToken: process.env.SEEDANCE_REMOTE_TOKEN || '',
+    seedanceRemoteModel: process.env.SEEDANCE_REMOTE_MODEL || 'doubao-seedance-2-0-260128',
+    // 参考图可达性：base64（默认，无公网域名）| url（签名 URL）| upload（预留）
+    seedanceReferenceMode: process.env.SEEDANCE_REFERENCE_MODE || 'base64',
+    seedanceInlineMaxMb: parseFloat(process.env.SEEDANCE_INLINE_MAX_MB) || 5,
+    seedanceReferenceMaxCount: parseInt(process.env.SEEDANCE_REFERENCE_MAX_COUNT, 10) || 8,
+    // 第一张参考图的 role：first_frame | reference_image（留空不写 role）
+    seedanceReferenceRole: process.env.SEEDANCE_REFERENCE_ROLE || 'first_frame',
+    seedanceNegativePrompt: process.env.SEEDANCE_NEGATIVE_PROMPT !== 'false',
+    seedanceDownloadMaxBytes: parseInt(process.env.SEEDANCE_DOWNLOAD_MAX_BYTES, 10) || 536870912,
+    // 远程媒体可达性（SEEDANCE_REFERENCE_MODE=url 时使用；签名算法见 seedanceVideoProvider）
+    remoteMediaBaseUrl: process.env.REMOTE_MEDIA_BASE_URL || '',
+    remoteMediaSigningSecret: process.env.REMOTE_MEDIA_SIGNING_SECRET || '',
     minimaxApiKey: process.env.MINIMAX_API_KEY || '',
     minimaxGroupId: process.env.MINIMAX_GROUP_ID || '',
     minimaxBaseUrl: process.env.MINIMAX_BASE_URL || 'https://api.minimax.chat/v1',
@@ -115,6 +136,49 @@ const config = {
       defaultSteps: parseInt(process.env.COMFYUI_STEPS, 10) || 20,
       defaultFps: parseInt(process.env.COMFYUI_FPS, 10) || 16,
     },
+  },
+
+  // 首帧生成（Keyframe）：ARK Seedream / ComfyUI SDXL+IPAdapter / 参考图直出
+  keyframe: {
+    provider: process.env.KEYFRAME_PROVIDER || 'auto',
+    arkApiKey: process.env.ARK_API_KEY || process.env.SEEDANCE_API_KEY || '',
+    arkBaseUrl: (process.env.ARK_IMAGE_BASE_URL || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, ''),
+    arkModel: process.env.ARK_IMAGE_MODEL || 'doubao-seedream-4-0-250828',
+    arkSize: process.env.ARK_IMAGE_SIZE || '',
+    arkWatermark: process.env.ARK_IMAGE_WATERMARK === 'true',
+    comfyui: {
+      baseUrl: process.env.COMFYUI_KEYFRAME_BASE_URL || process.env.COMFYUI_BASE_URL || '',
+      apiToken: process.env.COMFYUI_KEYFRAME_API_TOKEN || process.env.COMFYUI_API_TOKEN || '',
+      allowedHosts: splitList(
+        process.env.COMFYUI_KEYFRAME_ALLOWED_HOSTS || process.env.COMFYUI_ALLOWED_HOSTS || ''
+      ),
+      workflow: process.env.COMFYUI_KEYFRAME_WORKFLOW || '',
+      checkpoint: process.env.COMFYUI_KEYFRAME_CHECKPOINT || 'sd_xl_base_1.0.safetensors',
+      steps: parseInt(process.env.COMFYUI_KEYFRAME_STEPS, 10) || 25,
+      cfg: parseFloat(process.env.COMFYUI_KEYFRAME_CFG) || 7,
+      sampler: process.env.COMFYUI_KEYFRAME_SAMPLER || 'dpmpp_2m',
+      scheduler: process.env.COMFYUI_KEYFRAME_SCHEDULER || 'karras',
+      denoise: parseFloat(process.env.COMFYUI_KEYFRAME_DENOISE) || 1,
+      ipadapterWeight: parseFloat(process.env.COMFYUI_KEYFRAME_IPADAPTER_WEIGHT) || 0.7,
+      maxRefs: parseInt(process.env.COMFYUI_KEYFRAME_MAX_REFS, 10) || 1,
+      timeoutMs: parseInt(process.env.COMFYUI_KEYFRAME_TIMEOUT_MS, 10) || 180000,
+      pollIntervalMs: parseInt(process.env.COMFYUI_KEYFRAME_POLL_INTERVAL_MS, 10) || 2000,
+      downloadMaxBytes: parseInt(process.env.COMFYUI_KEYFRAME_DOWNLOAD_MAX_BYTES, 10) || 33554432,
+    },
+  },
+
+  // 远程成片服务（8189，film_service.py）：2–6 镜/任务，SMB 仅文档说明（本实现只走 HTTP）
+  filmService: {
+    url: process.env.FILM_SERVICE_URL || '',
+    token: process.env.FILM_SERVICE_TOKEN || '',
+    minShots: parseInt(process.env.FILM_SERVICE_MIN_SHOTS, 10) || 2,
+    maxShots: parseInt(process.env.FILM_SERVICE_MAX_SHOTS, 10) || 6,
+    minFrames: parseInt(process.env.FILM_SERVICE_MIN_FRAMES, 10) || 9,
+    maxFrames: parseInt(process.env.FILM_SERVICE_MAX_FRAMES, 10) || 121,
+    inlineMaxMb: parseFloat(process.env.FILM_SERVICE_INLINE_MAX_MB) || 5,
+    pollIntervalMs: parseInt(process.env.FILM_SERVICE_POLL_INTERVAL_MS, 10) || 5000,
+    submitTimeoutMs: parseInt(process.env.FILM_SERVICE_SUBMIT_TIMEOUT_MS, 10) || 30000,
+    downloadMaxBytes: parseInt(process.env.FILM_SERVICE_DOWNLOAD_MAX_BYTES, 10) || 536870912,
   },
 
   llm: {

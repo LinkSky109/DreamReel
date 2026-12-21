@@ -10,7 +10,7 @@ import {
   invalidateCleanedCache,
 } from './novelProjectService.js'
 import { getNovelProjectAsync, listChunksAsync } from './novelAsyncReadService.js'
-import { fetchQishuxiaTxt } from './novelSourceService.js'
+import { fetchQishuxiaTxt, fetchQishuxiaChapters } from './novelSourceService.js'
 import { hashText, locateChapters } from '../utils/textOffsets.js'
 import { withNovelTransaction } from '../repositories/unitOfWork.js'
 
@@ -104,6 +104,17 @@ export async function ingestNovel(novelId, { sourceType = 'text', text, url, max
     if (sourceType === 'qishuxia-txt') {
       const r = await fetchQishuxiaTxt(url || project.sourceRef)
       raw = r.text
+      downloaded = true
+      meta = {
+        title: r.title || project.title,
+        author: r.author || project.author,
+        category: r.category || project.category,
+      }
+    }
+    // 逐章抓取兜底：章节页正文已是干净文本，按章节标题拼接后交给统一清洗/分章
+    if (sourceType === 'qishuxia-chapters') {
+      const r = await fetchQishuxiaChapters(url || project.sourceRef)
+      raw = r.chapters.map((c, i) => `第${i + 1}章 ${c.title || ''}\n${c.text}`).join('\n\n')
       downloaded = true
       meta = {
         title: r.title || project.title,

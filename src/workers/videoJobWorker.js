@@ -20,6 +20,7 @@ export function createVideoJobWorker({
   executeShot = defaultExecuteShot,
   getProject = (id) => projectService.getProject(id),
   updateProject = (id, patch) => projectService.updateProject(id, patch),
+  novelHandlers = null,
 } = {}) {
   let timer = null
   let busy = false
@@ -33,6 +34,9 @@ export function createVideoJobWorker({
   }
 
   async function runJob(job) {
+    if (job.scope === 'novel' || NOVEL_TYPES.has(job.type)) {
+      return runNovelJob(job)
+    }
     const project = await getProject(job.projectId)
     const shots = job.shotIds
       .map((id) => project.shots.find((shot) => shot.id === id))
@@ -105,23 +109,98 @@ export function createVideoJobWorker({
     })
   }
 
+  async function runNovelJob(job) {
+    const handlers = novelHandlers || (await defaultNovelHandlers())
+    const handler = handlers[job.type]
+    if (!handler) {
+      await repo.finish(job.id, 'failed', {
+        workerId,
+        errorCode: 'UNKNOWN_JOB_TYPE',
+        errorMessage: `未知的小说批量任务类型：${job.type}`,
+      })
+      return
+    }
+
+    const items = Array.isArray(job.payload?.items) ? job.payload.items : []
+    const total = items.length
+    let completed = 0
+    let failure = null
+
+    await repo.updateProgress(job.id, { completed, total, message: `开始处理 ${total} 项` })
+
+    for (const item of items) {
+      if (await repo.isCancelRequested(job.id)) {
+        await repo.finish(job.id, 'canceled', { workerId, message: '已取消' })
+        return
+      }
+
+      const renewed = await repo.heartbeat(job.id, workerId, leaseMs)
+      if (!renewed) {
+        logger.warn(`Video job lease lost, stop processing: ${job.id}`)
+        return
+      }
+
+      try {
+        await handler({ job, item, workerId })
+        completed++
+      } catch (error) {
+        if (!failure) failure = error
+        logger.warn(`Novel bulk item failed: job=${job.id} item=${JSON.stringify(item)}: ${error.message}`)
+      }
+
+      await repo.updateProgress(job.id, {
+        completed,
+        total,
+        message: `已完成 ${completed}/${total}`,
+      })
+    }
+
+    if (await repo.isCancelRequested(job.id)) {
+      await repo.finish(job.id, 'canceled', { workerId, message: '已取消' })
+      return
+    }
+
+    const done = await repo.heartbeat(job.id, workerId, leaseMs)
+    if (!done) return
+
+    if (failure) {
+      await repo.finish(job.id, 'failed', {
+        workerId,
+        errorCode: 'ITEM_FAILED',
+        errorMessage: failure.message,
+        message: `完成 ${completed}/${total}，存在失败项`,
+      })
+      return
+    }
+
+    await repo.finish(job.id, 'succeeded', {
+      workerId,
+      message: `完成 ${completed}/${total}`,
+    })
+  }
+
   async function tick() {
     if (busy) return null
     busy = true
     try {
       await repo.recoverExpired()
-      const job = await repo.claimNext(workerId, leaseMs)
+      const job =
+        typeof repo.claimNextByTypes === 'function'
+          ? await repo.claimNextByTypes(workerId, leaseMs, [...NOVEL_TYPES, 'video_batch'])
+          : await repo.claimNext(workerId, leaseMs)
       if (!job) return null
       logger.info(`Video job claimed: ${job.id} by ${workerId} (attempt ${job.attempt})`)
       try {
         await runJob(job)
       } catch (error) {
         logger.error(`Video job failed unexpectedly: ${job.id}: ${error.message}`)
-        await repo.finish(job.id, 'failed', {
-          workerId,
-          errorCode: 'WORKER_ERROR',
-          errorMessage: error.message,
-        })
+        await repo
+          .finish(job.id, 'failed', {
+            workerId,
+            errorCode: 'WORKER_ERROR',
+            errorMessage: error.message,
+          })
+          .catch((finishError) => logger.error(`Video job finish failed: ${job.id}: ${finishError.message}`))
       }
       return job.id
     } finally {
@@ -160,6 +239,34 @@ export function defaultExecuteShot({ job, project, shot }) {
     aspectRatio: project.platform === 'portrait' ? '9:16' : '16:9',
     project,
   })
+}
+
+const NOVEL_TYPES = new Set(['novel_asset_batch', 'season_asset_batch', 'season_episode_batch'])
+
+/** 小说域批量任务处理器：按 payload.items 逐项执行（懒加载业务服务，避免循环依赖）。 */
+async function defaultNovelHandlers() {
+  return {
+    async novel_asset_batch({ item }) {
+      const { generateAssetImage } = await import('../services/novelAssetService.js')
+      const r = await generateAssetImage(item.novelId, item.assetId, { userId: item.userId })
+      if (!r || !r.imageUrl) throw new Error(`设定图生成未产出图片：${item.assetId}`)
+      return r
+    },
+    async season_asset_batch({ item }) {
+      const { generateAssetImage } = await import('../services/novelAssetService.js')
+      const r = await generateAssetImage(item.novelId, item.assetId, { userId: item.userId })
+      if (!r || !r.imageUrl) throw new Error(`设定图生成未产出图片：${item.assetId}`)
+      return r
+    },
+    async season_episode_batch({ item }) {
+      if (item.task === 'assets') {
+        const { generateEpisodeAssets } = await import('../services/episodeAssetService.js')
+        return generateEpisodeAssets(item.novelId, item.episodeId, { userId: item.userId })
+      }
+      const { generateEpisodeScript } = await import('../services/episodeScriptService.js')
+      return generateEpisodeScript(item.novelId, item.episodeId, { userId: item.userId, provider: item.provider })
+    },
+  }
 }
 
 let singleton = null

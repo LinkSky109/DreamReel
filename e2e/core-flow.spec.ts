@@ -74,6 +74,36 @@ test('登录 → 新建项目 → 编辑器保存重开 → 小说详情', async
   await page.getByText(novelTitle).first().click()
   await expect(page).toHaveURL(new RegExp(`/novel/${novelId}`))
 
+  // 5b) 单集关键路径：规划季集 → 单集页生成剧本 → 成片（合成按钮与成片状态）
+  //     资产/成片都走 mock provider，断言只看 UI 文案与稳定的列表结构。
+  const plan = await request.post(`/api/novels/${novelId}/series/plan`, {
+    data: { episodesPerSeason: 1, useLLM: false },
+  })
+  expect(plan.status(), '分季分集规划').toBe(200)
+  const episodes = await request.get(`/api/novels/${novelId}/episodes`)
+  expect(episodes.status()).toBe(200)
+  const episodeId = (await episodes.json()).data?.[0]?.id
+  expect(episodeId, '至少规划出一集').toBeTruthy()
+
+  await page.goto(`/novel/${novelId}?tab=episode`)
+  const episodeItem = page.locator('.dr-episode-item').first()
+  await expect(episodeItem).toBeVisible()
+  await episodeItem.getByRole('button', { name: /生成剧本|重生成剧本/ }).click()
+  // 以服务端状态为准等待剧本落库，再做后续断言。
+  await expect
+    .poll(async () => {
+      const res = await request.get(`/api/novels/${novelId}/episodes/${episodeId}/script`)
+      return res.status()
+    }, { timeout: 30_000 })
+    .toBe(200)
+  await expect(episodeItem.getByText(/剧本✓/)).toBeVisible()
+
+  await episodeItem.getByRole('button', { name: /生成资产/ }).click()
+  await expect(episodeItem.getByText(/资产✓/)).toBeVisible({ timeout: 60_000 })
+
+  await episodeItem.getByRole('button', { name: /合成成片/ }).click()
+  await expect(page.getByText(/成片完成/).first()).toBeVisible({ timeout: 60_000 })
+
   // 6) 回到项目库，新项目仍在
   await page.goto('/projects')
   await expect(page.getByText(projectName).first()).toBeVisible()

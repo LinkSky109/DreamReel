@@ -169,7 +169,7 @@ describe('EpisodeTab', () => {
     const item = (await screen.findByText(/第一章 起风/)).closest('.dr-episode-item') as HTMLElement
     expect(within(item).getByRole('link', { name: /分镜/ })).toHaveAttribute(
       'href',
-      '/novel/n1/shots/ep1'
+      '/novel/n1/episodes/ep1/storyboard'
     )
   })
 })

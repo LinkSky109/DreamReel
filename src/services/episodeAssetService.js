@@ -75,10 +75,73 @@ async function pollTask(provider, taskId, { timeoutMs = 120000, intervalMs = 200
   return { status: 'timeout' }
 }
 
-async function buildVideoPrompt(project, episode, novelId = null) {
+/** 集级视频参数默认值：不传时保持旧行为（前 4 镜 / 5s / 480p / 16:9）。 */
+const DEFAULT_VIDEO_SHOT_COUNT = 4
+const DEFAULT_VIDEO_DURATION = 5
+const DEFAULT_VIDEO_RESOLUTION = '480p'
+const DEFAULT_VIDEO_ASPECT_RATIO = '16:9'
+const DEFAULT_VIDEO_TIMEOUT_MS = 1800000
+
+function positiveNumber(value) {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
+function firstNonEmptyString(...values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return null
+}
+
+/** 规范化集级参考图：只保留非空字符串，顺序即优先级。 */
+function normalizeReferenceImages(value) {
+  if (!Array.isArray(value)) return []
+  return value.filter((item) => typeof item === 'string' && item.trim()).map((item) => item.trim())
+}
+
+/**
+ * 解析集级视频参数：请求参数 > 环境默认 > 旧默认值。
+ * 全部缺省时与旧行为一致：前 4 镜、5s、VIDEO_RESOLUTION（无则 480p）、16:9。
+ */
+export function resolveEpisodeVideoParams(opts = {}, env = process.env) {
+  return {
+    shotCount: Math.floor(positiveNumber(opts.shotCount) ?? DEFAULT_VIDEO_SHOT_COUNT),
+    duration: positiveNumber(opts.duration) ?? DEFAULT_VIDEO_DURATION,
+    resolution: firstNonEmptyString(opts.resolution, env.VIDEO_RESOLUTION) || DEFAULT_VIDEO_RESOLUTION,
+    aspectRatio: firstNonEmptyString(opts.aspectRatio) || DEFAULT_VIDEO_ASPECT_RATIO,
+    referenceImages: normalizeReferenceImages(opts.referenceImages),
+    videoTimeoutMs: positiveNumber(opts.videoTimeoutMs) ?? DEFAULT_VIDEO_TIMEOUT_MS,
+  }
+}
+
+/** 按镜头数截取 prompt 用镜头；缺省仍取前 4 镜。 */
+export function selectPromptShots(shots, shotCount = DEFAULT_VIDEO_SHOT_COUNT) {
+  const list = Array.isArray(shots) ? shots : []
+  const limit = Math.floor(positiveNumber(shotCount) ?? DEFAULT_VIDEO_SHOT_COUNT)
+  return list.slice(0, limit)
+}
+
+/** 组装 legacy 视频 provider 的 generateVideo 入参；无参考图时不下发该字段。 */
+export function buildEpisodeVideoRequest(prompt, opts = {}, env = process.env) {
+  const params = resolveEpisodeVideoParams(opts, env)
+  const request = {
+    prompt,
+    duration: params.duration,
+    resolution: params.resolution,
+    aspectRatio: params.aspectRatio,
+  }
+  if (params.referenceImages.length) request.referenceImages = params.referenceImages
+  return request
+}
+
+export async function buildVideoPrompt(project, episode, novelId = null, shotCount = DEFAULT_VIDEO_SHOT_COUNT) {
   const styleName = project.style && project.style.name ? project.style.name : ''
   const visual = project.style && project.style.visual ? project.style.visual : ''
-  const shots = (episode.screenplay?.shots || []).slice(0, 4).map((s) => s.description).filter(Boolean).join('；')
+  const shots = selectPromptShots(episode.screenplay?.shots, shotCount)
+    .map((s) => s.description)
+    .filter(Boolean)
+    .join('；')
   // 角色形象按剧情时间点：优先使用本集角色状态，避免终态装备出现在早期集
   let appearance = ''
   if (novelId) {
@@ -279,14 +342,10 @@ export async function generateEpisodeAssets(novelId, episodeId, opts = {}) {
   if (opts.video !== false) {
     try {
       const videoProvider = opts.provider ? opts.provider : getVideoProvider()
-      const prompt = await buildVideoPrompt(project, episode, novelId)
-      const { taskId } = await videoProvider.generateVideo({
-        prompt,
-        duration: opts.duration || 5,
-        resolution: opts.resolution || process.env.VIDEO_RESOLUTION || '480p',
-        aspectRatio: opts.aspectRatio || '16:9',
-      })
-      const status = await pollTask(videoProvider, taskId, { timeoutMs: opts.videoTimeoutMs || 1800000 })
+      const videoParams = resolveEpisodeVideoParams(opts)
+      const prompt = await buildVideoPrompt(project, episode, novelId, videoParams.shotCount)
+      const { taskId } = await videoProvider.generateVideo(buildEpisodeVideoRequest(prompt, videoParams))
+      const status = await pollTask(videoProvider, taskId, { timeoutMs: videoParams.videoTimeoutMs })
       const dest = path.join(MEDIA.videos, novelId, `${episodeId}.mp4`)
       let storedUrl = null
       if (status.status === 'completed' && status.videoUrl) {
