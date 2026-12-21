@@ -16,6 +16,7 @@ function toPayload(episode) {
 
 export function createEpisodeRepository(db) {
   function map(row) {
+    if (!row) return null
     const payload = row.payload || {}
     return {
       ...payload,

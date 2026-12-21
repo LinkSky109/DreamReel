@@ -807,6 +807,9 @@ export interface NovelProject {
   updatedAt: string
   stats?: NovelListStats
   marks?: NovelMark[]
+  // 视频规格：小说级默认（新项目 9:16），单集可覆盖
+  videoSpec?: NovelVideoSpec | null
+  videoBackend?: NovelVideoBackendId | null
 }
 
 export interface NovelDetail extends NovelProject {
@@ -981,6 +984,10 @@ export interface NovelEpisode {
   screenplay?: NovelEpisodeScreenplay | null
   status?: string
   assets?: NovelEpisodeAssets
+  // 视频规格与后端：集级覆盖（Phase 1 契约，逐镜视频启用后生效）
+  videoSpec?: NovelVideoSpec | null
+  videoBackend?: NovelVideoBackendId | null
+  keyframeProvider?: NovelKeyframeProviderId | null
   createdAt?: string
 }
 
@@ -1090,13 +1097,220 @@ export interface QuarkQrStatus {
   message?: string
 }
 
+export type NovelVideoAspectRatio = '9:16' | '16:9'
+
+export interface NovelVideoSpec {
+  aspectRatio: NovelVideoAspectRatio
+  resolution: string
+  fps: number
+}
+
+/** 写接口入参：项目级必须给比例；集级可只给部分字段（后端与现有覆盖合并）。 */
+export interface NovelVideoSpecInput {
+  aspectRatio: NovelVideoAspectRatio
+  resolution?: string
+  fps?: number
+}
+
+/** 解析后的生效规格（后端 resolveVideoSpec 返回值）。 */
+export interface ResolvedVideoSpec {
+  aspectRatio: string
+  resolution: string
+  fps: number
+  orientation: 'portrait' | 'landscape'
+  width: number
+  height: number
+}
+
+export type NovelVideoBackendId = 'mock' | 'comfyui' | 'film-service' | 'seedance' | 'seedance-remote'
+export type NovelKeyframeProviderId = 'auto' | 'ark-seedream' | 'comfyui' | 'reference'
+
+export interface NovelKeyframeBackendInfo {
+  id: NovelKeyframeProviderId
+  name: string
+  configured: boolean
+  capabilities: {
+    referenceImages: number
+    negativePrompt: boolean
+    aspectRatios: string[]
+    output: 'image'
+    async: boolean
+  }
+}
+
+export interface NovelVideoBackendCapabilities {
+  kind: 'single-shot' | 'multi-shot-film'
+  referenceImages: number
+  negativePrompt: boolean
+  aspectRatios: string[]
+  duration: { min: number; max: number }
+  frameRule?: 'any' | '4n+1'
+  maxShotsPerJob: number
+  audio: boolean
+  output: 'clip' | 'film'
+  async: boolean
+}
+
+export interface NovelVideoBackendInfo {
+  id: NovelVideoBackendId
+  name: string
+  capabilities: NovelVideoBackendCapabilities
+  configured: boolean
+}
+
+export type NovelShotType = '大远景' | '远景' | '全景' | '中景' | '近景' | '特写'
+export type NovelCameraMovement = '固定' | '推' | '拉' | '摇' | '移' | '跟' | '环绕' | '升降'
+export type NovelShotStatus = 'draft' | 'ready' | 'generating' | 'completed' | 'failed'
+export type NovelShotReferenceRole = 'character' | 'clothing' | 'equipment' | 'scene' | 'prop' | 'other'
+export type NovelShotReferenceSource = 'auto' | 'manual'
+
+export interface NovelShotCharacter {
+  characterId?: string
+  name: string
+  role?: 'foreground' | 'background' | 'voice' | 'crowd'
+  appearanceNote?: string
+}
+
+export interface NovelShotReference {
+  url: string
+  assetId?: string
+  role: NovelShotReferenceRole
+  name: string
+  characterId?: string
+  episodeNo?: number
+  sourceId?: string
+  primary?: boolean
+  weight?: number
+  /** 契约解析默认 auto；手动 refs 更新体默认该数组条目继承 manual。 */
+  source: NovelShotReferenceSource
+}
+
+export interface NovelShotPrompts {
+  seedance25: string
+  seedance20: string
+  negative: string
+  motion?: string
+  keyframe?: string
+  compiledAt?: string
+  source: 'auto' | 'manual'
+}
+
+export interface NovelShotPromptOverrides {
+  seedance25?: string
+  seedance20?: string
+  negative?: string
+  motion?: string
+  keyframe?: string
+}
+
+export interface NovelShotVersion {
+  videoUrl: string
+  versionIndex?: number
+  provider?: string
+  model?: string
+  prompt?: string
+  negativePrompt?: string
+  referenceUrls?: string[]
+  aspectRatio?: string
+  duration?: number
+  status?: NovelShotStatus
+  createdAt?: string
+  error?: string
+}
+
+export interface NovelShotLastGeneration {
+  provider: string
+  model: string
+  prompt: string
+  negativePrompt?: string
+  referenceUrls: string[]
+  aspectRatio: string
+  at: string
+  error?: string
+}
+
+export interface NovelShotContinuity {
+  prevShotId?: string
+  carryLastFrame?: boolean
+  carryAppearance?: boolean
+}
+
+export interface NovelShotAudio {
+  voice?: string
+  music?: string
+  sfx?: string
+}
+
+/**
+ * 分镜 DTO（设计文档 §1.1）。
+ * 兼容约定：id 在回填前可缺；referenceImages 为 references 的 URL 镜像，
+ * 旧字段保留一个发布周期，前端逐步切到 references[]。
+ */
 export interface NovelShot {
+  id?: string
   index: number
-  description: string
-  dialogue?: string
+  startSeconds?: number
+  endSeconds?: number
   duration: number
+  shotType?: NovelShotType
+  cameraMovement?: NovelCameraMovement
+  description: string
+  characters?: NovelShotCharacter[]
+  dialogue?: string
+  narration?: string
+  location?: string
+  timeOfDay?: string
+  emotion?: string
+  props?: string[]
+  actionBeat?: string
+  note?: string
+  prompts?: NovelShotPrompts
+  /** 编译优先级：promptOverrides > prompts(source=manual) > 自动编译。 */
+  promptOverrides?: NovelShotPromptOverrides
+  /** 仅追加到本镜头最终负面提示词。 */
+  negativeHints?: string[]
+  references?: NovelShotReference[]
   referenceImages: string[]
+  audio?: NovelShotAudio
+  transitionIn?: string
+  transitionOut?: string
+  continuity?: NovelShotContinuity
+  status?: NovelShotStatus
+  locked?: boolean
   videoUrl?: string | null
+  keyframeUrl?: string | null
+  keyframeProvider?: NovelKeyframeProviderId
+  keyframePrompt?: string
+  keyframeAt?: string
+  versions?: NovelShotVersion[]
+  lastGeneration?: NovelShotLastGeneration
+  referenceImagesCompat?: string[]
+}
+
+export interface NovelStoryboardQuality {
+  shotCount: number
+  totalSeconds: number
+  durationOk: boolean
+  countOk: boolean
+  missingStates: { characterId: string; name: string }[]
+  missingRefs: { shotId: string; index: number; names: string[] }[]
+  promptIncomplete: number
+  generated: number
+  failed: number
+}
+
+export interface NovelEpisodeShotsData {
+  episode: {
+    id: string
+    episodeNo: number
+    title: string
+    targetSeconds: number
+    videoSpec: NovelVideoSpec
+    videoBackend: NovelVideoBackendId | null
+  }
+  shots: NovelShot[]
+  quality: NovelStoryboardQuality
+  assets?: NovelAsset[]
 }
 
 export interface NovelEpisodeCharacterState {

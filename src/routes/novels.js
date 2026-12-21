@@ -27,7 +27,7 @@ import {
 } from '../services/seriesPlannerService.js'
 import { generateEpisodeScript, getEpisodeScript } from '../services/episodeScriptService.js'
 import { getOrGenerateOutline } from '../services/episodeOutlineService.js'
-import { getEpisode } from '../services/novelEpisodeStore.js'
+import { getEpisode, updateEpisode } from '../services/novelEpisodeStore.js'
 import { generateEpisodeAssets, getEpisodeAssets } from '../services/episodeAssetService.js'
 import { composeEpisode } from '../services/episodeComposeService.js'
 import { buildManifest, syncToQuark, syncToWebdav, syncNovel, getLedger, getSyncState, resolveScope, SYNC_SCOPES } from '../services/novelSyncService.js'
@@ -52,7 +52,8 @@ import { resolveLLMPreference, getLLMProviderByPref, getAvailableProviders as ge
 import { createAsset, updateAsset, deleteAsset, generateAssetImage, suggestAssets, assetStats, assetStatsFromRows, bulkGenerateImages, normalizeAssets } from '../services/novelAssetService.js'
 import { beginRun, cancelRun, isCancelled, finishRun, getRunStatus } from '../services/bulkControl.js'
 import { validateBody, validateQuery } from '../middleware/validate.js'
-import { novelCreateSchema, novelStyleSchema } from '../contracts/novels.js'
+import { novelCreateSchema, novelStyleSchema, novelVideoSpecSchema, episodeVideoSpecSchema } from '../contracts/novels.js'
+import { resolveVideoSpec } from '../services/videoSpec.js'
 import { requireLlmQuota } from '../middleware/quotaGuard.js'
 import { bulkGenerateAssetsSchema } from '../contracts/assets.js'
 import {
@@ -64,10 +65,48 @@ import {
   episodeAssetsSchema,
   seasonBulkSchema,
   seasonAssetsBulkSchema,
+  shotUpdateSchema,
+  shotCreateSchema,
+  shotOrderSchema,
+  shotSplitSchema,
+  shotMergeSchema,
+  shotPromptsUpdateSchema,
+  shotCompilePromptsSchema,
+  shotResolveRefsSchema,
+  shotValidateSchema,
+  shotGenerateSchema,
+  shotGenerateBatchSchema,
+  shotVersionSelectSchema,
+  videoBackendUpdateSchema,
+  shotReferencesUpdateSchema,
+  episodeKeyframeProviderSchema,
+  keyframeGenerateSchema,
 } from '../contracts/novels.js'
 import { requirePermission } from '../middleware/authorize.js'
 import { PERMISSIONS } from '../security/roles.js'
 import { exportShotHandoff, importShotVideos, autoAttachReferences, setShotReferences, listShots } from '../services/shotHandoffService.js'
+import {
+  generateKeyframes,
+  generateShotKeyframe,
+  setEpisodeKeyframeProvider,
+} from '../services/keyframeService.js'
+import {
+  updateShot as updateNovelShot,
+  addShot as addNovelShot,
+  deleteShot as deleteNovelShot,
+  reorderShots as reorderNovelShots,
+  splitShot as splitNovelShot,
+  mergeShots as mergeNovelShots,
+  updateShotPrompts as updateNovelShotPrompts,
+  compilePrompts as compileNovelShotPrompts,
+  resolveRefs as resolveNovelShotRefs,
+  validateShots as validateNovelShots,
+  generateShot as generateNovelShot,
+  generateShotBatch as generateNovelShotBatch,
+  listShotVersions as listNovelShotVersions,
+  switchShotVersion as switchNovelShotVersion,
+  setEpisodeVideoBackend as setNovelEpisodeVideoBackend,
+} from '../services/novelShotService.js'
 
 /**
  * 小说 → 剧集 路由（Sprint 19），挂载 /api/novels
@@ -322,6 +361,24 @@ router.put('/:id/style', validateBody(novelStyleSchema), async (req, res) => {
       style: { scope: 'book', name: style.name || '', description: style.description || '' },
     })
     res.json({ success: true, data: project })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 项目级视频规格：画幅/分辨率的单一来源（集/镜头可向下覆盖）
+router.put('/:id/video-spec', validateBody(novelVideoSpecSchema), async (req, res) => {
+  try {
+    const body = req.validated.body
+    const project = await getNovelProjectAsync(req.params.id)
+    const current = project.videoSpec || {}
+    const videoSpec = {
+      aspectRatio: body.aspectRatio,
+      resolution: body.resolution ?? current.resolution ?? '1080p',
+      fps: body.fps ?? current.fps ?? 24,
+    }
+    const updated = await updateNovelProject(req.params.id, { videoSpec })
+    res.json({ success: true, data: resolveVideoSpec({ project: updated }) })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
   }
@@ -1102,6 +1159,203 @@ router.get('/:id/episodes/:eid/shots', async (req, res) => {
   }
 })
 
+// 更新单镜（内容/时长/景别/运镜/人物等）
+router.patch('/:id/episodes/:eid/shots/:shotId', validateBody(shotUpdateSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await updateNovelShot(req.params.id, req.params.eid, req.params.shotId, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 新增单镜
+router.post('/:id/episodes/:eid/shots', validateBody(shotCreateSchema), async (req, res) => {
+  try {
+    res.status(201).json({ success: true, data: await addNovelShot(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 删除单镜
+router.delete('/:id/episodes/:eid/shots/:shotId', async (req, res) => {
+  try {
+    res.json({ success: true, data: await deleteNovelShot(req.params.id, req.params.eid, req.params.shotId) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 拖拽排序
+router.put('/:id/episodes/:eid/shots/order', validateBody(shotOrderSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await reorderNovelShots(req.params.id, req.params.eid, bodyOf(req).shotIds) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 拆分/合并
+router.post('/:id/episodes/:eid/shots/:shotId/split', validateBody(shotSplitSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await splitNovelShot(req.params.id, req.params.eid, req.params.shotId, bodyOf(req).atSeconds) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+router.post('/:id/episodes/:eid/shots/:shotId/merge', validateBody(shotMergeSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await mergeNovelShots(req.params.id, req.params.eid, req.params.shotId, bodyOf(req).withShotId) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 提示词：手动覆盖 / 批量编译
+router.put('/:id/episodes/:eid/shots/:shotId/prompts', validateBody(shotPromptsUpdateSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await updateNovelShotPrompts(req.params.id, req.params.eid, req.params.shotId, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+router.post('/:id/episodes/:eid/shots/compile-prompts', validateBody(shotCompilePromptsSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await compileNovelShotPrompts(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 参考图解析（本集阶段图优先）
+router.post('/:id/episodes/:eid/shots/resolve-refs', validateBody(shotResolveRefsSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await resolveNovelShotRefs(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 校验/修复 8–15 镜、6–12s、85–95s
+router.post('/:id/episodes/:eid/shots/validate', validateBody(shotValidateSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await validateNovelShots(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 单镜/批量生成（异步）
+router.post('/:id/episodes/:eid/shots/:shotId/generate', validateBody(shotGenerateSchema), async (req, res) => {
+  try {
+    const data = await generateNovelShot(req.params.id, req.params.eid, req.params.shotId, {
+      ...bodyOf(req),
+      userId: req.userId,
+    })
+    res.status(202).json({ success: true, data })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+router.post('/:id/episodes/:eid/shots/generate-batch', validateBody(shotGenerateBatchSchema), async (req, res) => {
+  try {
+    const data = await generateNovelShotBatch(req.params.id, req.params.eid, {
+      ...bodyOf(req),
+      userId: req.userId,
+    })
+    res.status(202).json({ success: true, data })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 版本
+router.get('/:id/episodes/:eid/shots/:shotId/versions', async (req, res) => {
+  try {
+    res.json({ success: true, data: await listNovelShotVersions(req.params.id, req.params.eid, req.params.shotId) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+router.put('/:id/episodes/:eid/shots/:shotId/version', validateBody(shotVersionSelectSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await switchNovelShotVersion(req.params.id, req.params.eid, req.params.shotId, bodyOf(req).versionIndex) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 首帧生成方式（集级）
+router.put('/:id/episodes/:eid/keyframe-provider', validateBody(episodeKeyframeProviderSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await setEpisodeKeyframeProvider(req.params.id, req.params.eid, bodyOf(req).provider) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 批量生成首帧（缺失优先）
+router.post('/:id/episodes/:eid/shots/keyframes', validateBody(keyframeGenerateSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await generateKeyframes(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 单镜生成首帧
+router.post('/:id/episodes/:eid/shots/:shotId/keyframe', async (req, res) => {
+  try {
+    res.json({ success: true, data: await generateShotKeyframe(req.params.id, req.params.eid, req.params.shotId, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 集级视频后端
+router.put('/:id/episodes/:eid/video-backend', validateBody(videoBackendUpdateSchema), async (req, res) => {
+  try {
+    res.json({ success: true, data: await setNovelEpisodeVideoBackend(req.params.id, req.params.eid, bodyOf(req)) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
+// 集级视频规格覆盖：{ videoSpec: null } 清除覆盖，回退项目级
+router.put('/:id/episodes/:eid/video-spec', validateBody(episodeVideoSpecSchema), async (req, res) => {
+  try {
+    const novelId = req.params.id
+    const body = req.validated.body
+    const project = await getNovelProjectAsync(novelId)
+    const episode = await getEpisode(novelId, req.params.eid)
+    if (!episode || episode.novelId !== novelId) throw new Error(`episode not found: ${req.params.eid}`)
+    const incoming = { ...(body.videoSpec || {}) }
+    for (const field of ['aspectRatio', 'resolution', 'fps']) {
+      if (body[field] !== undefined) incoming[field] = body[field]
+    }
+    const next =
+      body.videoSpec === null
+        ? null
+        : { ...(episode.payload?.videoSpec || episode.videoSpec || {}), ...incoming }
+    const patched = { ...episode, payload: { ...(episode.payload || {}) } }
+    if (next) {
+      patched.videoSpec = next
+      patched.payload.videoSpec = next
+    } else {
+      delete patched.videoSpec
+      delete patched.payload.videoSpec
+    }
+    await updateEpisode(novelId, patched)
+    res.json({ success: true, data: resolveVideoSpec({ project, episode: patched }) })
+  } catch (error) {
+    res.status(statusFor(error)).json({ success: false, error: error.message })
+  }
+})
+
 // 按分镜文本自动匹配设定图
 router.post('/:id/episodes/:eid/shots/auto-refs', async (req, res) => {
   try {
@@ -1111,11 +1365,17 @@ router.post('/:id/episodes/:eid/shots/auto-refs', async (req, res) => {
   }
 })
 
-// 手动设置某分镜参考图
-router.put('/:id/episodes/:eid/shots/:index/refs', async (req, res) => {
+// 手动设置某分镜参考图（兼容 :index 与 :shotId；支持旧 referenceImages 与新 references）
+router.put('/:id/episodes/:eid/shots/:shotRef/refs', validateBody(shotReferencesUpdateSchema), async (req, res) => {
   try {
-    const { referenceImages } = req.body || {}
-    res.json({ success: true, data: await setShotReferences(req.params.id, req.params.eid, req.params.index, referenceImages) })
+    const body = bodyOf(req)
+    const data = await setShotReferences(
+      req.params.id,
+      req.params.eid,
+      req.params.shotRef,
+      body.references || body.referenceImages || []
+    )
+    res.json({ success: true, data })
   } catch (error) {
     res.status(statusFor(error)).json({ success: false, error: error.message })
   }

@@ -191,7 +191,12 @@ describe('Sprint 19 小说 → 角色流水线', () => {
     assert.equal(res.status, 200)
     const total = res.body.data.screenplay.totalSeconds
     assert.ok(total >= 85 && total <= 95, `total=${total}`)
-    assert.ok(res.body.data.screenplay.shots.length >= 4)
+    // 90s 短剧硬约束：8–15 镜、单镜 6–12s（shotValidator 修复保证）
+    const shots = res.body.data.screenplay.shots
+    assert.ok(shots.length >= 8 && shots.length <= 15, `shots=${shots.length}`)
+    for (const shot of shots) {
+      assert.ok(shot.duration >= 6 && shot.duration <= 12, `shot ${shot.index} duration=${shot.duration}`)
+    }
 
     // 一致性
     res = await request(app).get(`/api/novels/${id}/consistency`)

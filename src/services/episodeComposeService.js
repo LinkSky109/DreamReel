@@ -6,6 +6,7 @@ import logger from '../utils/logger.js'
 import { getEpisode, updateEpisode } from './novelEpisodeStore.js'
 import { assertEditable } from './novelProjectService.js'
 import { getNovelProjectAsync } from './novelAsyncReadService.js'
+import { resolveVideoSpec } from './videoSpec.js'
 
 /**
  * 单集成片（Sprint 23 / S23-1）
@@ -22,9 +23,6 @@ const TEMP_DIR = path.join(STORAGE_ROOT, 'temp')
 function urlToAbs(url) {
   return path.join(STORAGE_ROOT, url.replace(/^\/storage\//, ''))
 }
-
-const SHOT_W = 1920
-const SHOT_H = 1080
 
 function shotDir(novelId, episodeId) {
   return path.join(STORAGE_ROOT, 'videos', 'novels', novelId, 'shots', episodeId)
@@ -47,7 +45,8 @@ function collectShotClips(novelId, episodeId, shots) {
 }
 
 /** 规整每段到统一规格并按分镜顺序拼接 */
-async function stitchShotClips(episodeId, clips) {
+async function stitchShotClips(episodeId, clips, spec) {
+  const { width, height } = spec
   const norm = []
   for (let i = 0; i < clips.length; i += 1) {
     const out = path.join(TEMP_DIR, `${episodeId}_seg${i + 1}.mp4`)
@@ -56,7 +55,8 @@ async function stitchShotClips(episodeId, clips) {
       '-stream_loop', '-1',
       '-i', clips[i].path,
       '-t', String(clips[i].duration),
-      '-vf', `scale=${SHOT_W}:${SHOT_H}:force_original_aspect_ratio=decrease,pad=${SHOT_W}:${SHOT_H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24`,
+      // 只缩不放、等比后 pad 黑边，绝不拉伸
+      '-vf', `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${spec.fps}`,
       '-c:v', 'libx264',
       '-pix_fmt', 'yuv420p',
       '-an',
@@ -78,6 +78,8 @@ export async function composeEpisode(novelId, episodeId, opts = {}) {
   assertEditable(project, 'compose')
   const ep = await getEpisode(novelId, episodeId)
   if (!ep || ep.novelId !== novelId) throw new Error(`episode not found: ${episodeId}`)
+  // 画幅/分辨率单一来源：镜头 → 集级 → 项目级 → 默认（旧数据 16:9）
+  const spec = resolveVideoSpec({ project, episode: ep })
 
   const assets = ep.assets || {}
 
@@ -91,7 +93,7 @@ export async function composeEpisode(novelId, episodeId, opts = {}) {
   // 1) 视频轨：优先用「分镜回传」逐段拼接；否则回退到单段循环
   const shotClips = collectShotClips(novelId, episodeId, ep.screenplay?.shots || [])
   if (shotClips.length) {
-    const stitched = await stitchShotClips(episodeId, shotClips)
+    const stitched = await stitchShotClips(episodeId, shotClips, spec)
     const stitchedDur = await ffmpeg.getDuration(stitched).catch(() => 0)
     if (stitchedDur && stitchedDur + 0.5 < target) {
       // 拼接总时长不足 → 循环补齐到目标时长
@@ -105,7 +107,19 @@ export async function composeEpisode(novelId, episodeId, opts = {}) {
       throw new Error('缺少视频素材：既无分镜回传片段（videos/novels/<id>/shots/<eid>/shotNN.mp4），也无 assets.video')
     }
     const clipAbs = urlToAbs(assets.video.videoUrl)
-    await ffmpeg.run(['-y', '-stream_loop', '-1', '-i', clipAbs, '-t', String(target), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', extended])
+    const { width, height } = spec
+    await ffmpeg.run([
+      '-y',
+      '-stream_loop', '-1',
+      '-i', clipAbs,
+      '-t', String(target),
+      // 旧横屏素材在竖屏项目里同样等比缩放 + pad，不拉伸
+      '-vf', `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${spec.fps}`,
+      '-c:v', 'libx264',
+      '-pix_fmt', 'yuv420p',
+      '-an',
+      extended,
+    ])
   }
 
   // 2) 音轨：旁白（补齐到目标）或静音
@@ -128,6 +142,13 @@ export async function composeEpisode(novelId, episodeId, opts = {}) {
     duration,
     hasVideo,
     targetSeconds: target,
+    videoSpec: {
+      aspectRatio: spec.aspectRatio,
+      resolution: spec.resolution,
+      fps: spec.fps,
+      width: spec.width,
+      height: spec.height,
+    },
   }
   ep.status = 'composed'
   await updateEpisode(novelId, ep)

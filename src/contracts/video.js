@@ -69,3 +69,31 @@ export const videoJobListQuerySchema = z.object({
   projectId,
   limit: z.coerce.number().int().min(1).max(100).optional(),
 })
+
+/** 任务域：项目域（旧行为）与小说逐镜域（017 双域）。 */
+export const videoJobScope = z.enum(['project', 'novel'])
+
+/**
+ * 小说域任务创建契约。
+ * projectId 可为空；novelId 必填，episodeId 与画幅/分辨率/提供方/模型可选。
+ * 路由接入由后续任务完成，项目域继续使用 videoJobCreateSchema。
+ */
+export const videoJobNovelCreateSchema = z
+  .object({
+    projectId: projectId.optional(),
+    novelId: z.string().trim().min(1).max(128),
+    episodeId: z.string().trim().min(1).max(128).optional(),
+    shotIds: z.array(shotId).max(200).optional(),
+    styleId,
+    aspectRatio,
+    resolution,
+    provider: z.string().trim().max(64).optional(),
+    model: z.string().trim().max(128).optional(),
+  })
+  .strict()
+
+export const videoJobNovelListQuerySchema = z.object({
+  novelId: z.string().trim().min(1).max(128),
+  episodeId: z.string().trim().min(1).max(128).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+})
